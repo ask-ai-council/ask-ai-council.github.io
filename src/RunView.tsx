@@ -70,31 +70,38 @@ export function RunView({ run, live, running, note, canContinue, onContinue }: {
   return (
     <article className="run">
       <h2 className="question">{run.question}</h2>
-      {!v && (
+      {!v && running && (
         <ol className="stages" aria-label="Progress">
           {stages.map((s, i) => <li key={s} className={i < at ? 'done' : i === at ? 'now' : ''} aria-current={i === at ? 'step' : undefined}>{LABEL[s]}</li>)}
         </ol>
       )}
-
+      {!v && running && <p className="deciding pulse" role="status">{live?.stage === 'verdict' ? `${NAME[run.judge]} is writing the answer` : team ? 'The council is working on it' : 'The council is debating'}</p>}
       {v && (
         <section className="verdict" id={`verdict-${run.id}`}>
-          <header><h3>Council decision</h3><button className="text" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button></header>
           <Prose text={v.final_answer} />
-          {v.confidence && <p className={`sure ${v.confidence}`}><b>{SURE[v.confidence]}.</b> {v.confidence_reason}</p>}
-          <div className="grounds">
-            {v.strongest_arguments.length > 0 && <div className="wide"><h4>Strongest arguments</h4><ul>{v.strongest_arguments.map((a, i) => <li key={i}>{a.by && <><Who m={a.by} />: </>}{a.text}</li>)}</ul></div>}
-            {v.agreements.length > 0 && <div><h4>Where they agree</h4><ul>{v.agreements.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
-            {v.disagreements.length > 0 && <div><h4>Where they disagree</h4><ul>{v.disagreements.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
-            {v.errors.length > 0 && <div className="wide"><h4>Errors and weaknesses found</h4><ul>{v.errors.map((a, i) => <li key={i}>{a.by && <><Who m={a.by} />: </>}{a.text}</li>)}</ul></div>}
-            {v.evaluation && <div className="wide"><h4>Independent evaluation</h4><p>{v.evaluation}</p></div>}
-          </div>
-          <footer>Written by {NAME[run.judge]} ({v.model}){run.members.includes(run.judge) ? ', which also took part in the debate.' : ', which did not take part in the debate.'}</footer>
+          <footer>{v.confidence && <span className={`sure ${v.confidence}`}>{SURE[v.confidence]}</span>}<button className="text" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button></footer>
         </section>
       )}
       {note && <p className="note" role="status">{note}</p>}
-      {v ? <details className="record"><summary>Read the full {team ? 'work and review' : 'debate'}</summary>{debate}</details> : debate}
-      {running && live?.stage === 'verdict' && !v && <p className="deciding"><Who m={run.judge} /> <span className="pulse">is weighing the arguments</span></p>}
       {!running && !v && <p className="resume">This {team ? 'task' : 'debate'} is not finished. <button className="soft" disabled={!canContinue} onClick={onContinue}>Continue</button></p>}
+
+      {(run.plan || run.ac_turns.length > 0) && (
+        <details className="record">
+          <summary>See the debate</summary>
+          {v && (
+            <div className="grounds">
+              {v.confidence_reason && <div className="wide"><h4>{v.confidence ? SURE[v.confidence] : 'Confidence'}</h4><p>{v.confidence_reason}</p></div>}
+              {v.strongest_arguments.length > 0 && <div className="wide"><h4>Strongest arguments</h4><ul>{v.strongest_arguments.map((a, i) => <li key={i}>{a.by && <><Who m={a.by} />: </>}{a.text}</li>)}</ul></div>}
+              {v.agreements.length > 0 && <div><h4>Where they agree</h4><ul>{v.agreements.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
+              {v.disagreements.length > 0 && <div><h4>Where they disagree</h4><ul>{v.disagreements.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
+              {v.errors.length > 0 && <div className="wide"><h4>Errors and weaknesses found</h4><ul>{v.errors.map((a, i) => <li key={i}>{a.by && <><Who m={a.by} />: </>}{a.text}</li>)}</ul></div>}
+              {v.evaluation && <div className="wide"><h4>Independent evaluation</h4><p>{v.evaluation}</p></div>}
+              <p className="wide quiet">Answer written by {NAME[run.judge]} ({v.model}){run.members.includes(run.judge) ? ', which also took part in the debate.' : ', which did not take part in the debate.'}</p>
+            </div>
+          )}
+          {debate}
+        </details>
+      )}
     </article>
   );
 }
