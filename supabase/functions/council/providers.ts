@@ -40,7 +40,7 @@ export function explain(m: Member, status: number, detail: string): Fail {
   if (status === 403 && key === "NVIDIA_API_KEY") return new Fail(502, "not_active", `NVIDIA has not opened ${name} for your key yet. Open the model's page on build.nvidia.com and press Try API once.`);
   if (status === 401 || status === 403 || (status === 400 && /api key/i.test(detail)))
     return new Fail(502, "bad_key", `${name} rejected the API key. Check ${key} in Supabase.`);
-  if (status === 402 || /credit balance|insufficient_quota|billing/i.test(detail))
+  if (status === 402 || /credit balance|insufficient_quota/i.test(detail))
     return new Fail(502, "no_credit", `${name} sat this one out: its API is not free and the account has no credit.`);
   if (status === 404) return new Fail(502, "bad_model", `${name} no longer offers this model. Choose another one in Settings.`);
   if (status === 413) return new Fail(502, "too_long", `This debate is too long for ${name}'s current plan.`);
@@ -57,6 +57,8 @@ export function modelOf(m: Member, chosen: Json): string {
 export async function ask(m: Member, model: string, system: string, user: string, json = false): Promise<string> {
   const key = keyOf(m);
   if (!key) throw new Fail(503, "not_connected", `${AI[m].name} is not connected. Add ${AI[m].key} in Supabase.`);
+  // Groq's free plan lets Qwen write only about 1,000 tokens a minute, so it has to be brief to speak in every round.
+  if (m === "qwen") system += "\n\nKeep your whole reply under 150 words in total, however many people you address.";
   const deadline = Date.now() + 100000; // the platform recycles a server after 150 s
 
   let url: string, headers: Record<string, string>, body: Json;
@@ -83,8 +85,8 @@ export async function ask(m: Member, model: string, system: string, user: string
       model,
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
       ...(json && free !== "NVIDIA_API_KEY" ? { response_format: { type: "json_object" } } : {}),
-      ...(free === "GROQ_API_KEY" ? { max_completion_tokens: 3000 } : free === "NVIDIA_API_KEY" ? { max_tokens: 6000 } : {}),
-      ...(free === "GROQ_API_KEY" && model.startsWith("qwen/") ? { reasoning_effort: "low", reasoning_format: "hidden" } : {}),
+      ...(free === "GROQ_API_KEY" ? { max_completion_tokens: m === "qwen" ? 700 : 3000 } : free === "NVIDIA_API_KEY" ? { max_tokens: 6000 } : {}),
+      ...(free === "GROQ_API_KEY" && model.startsWith("qwen/") ? { reasoning_effort: "none" } : {}),
       ...(free === "GROQ_API_KEY" && model.includes("gpt-oss") ? { reasoning_effort: "medium" } : {}),
     };
   }
@@ -122,7 +124,7 @@ export async function ask(m: Member, model: string, system: string, user: string
       if (attempt === 1 && !noCredit && [429, 500, 502, 503, 529].includes(res.status)) {
         const told = Number(res.headers.get("retry-after")) || Number(detail.match(/retryDelay[^\d]*(\d+)/)?.[1]) || 4;
         const wait = Math.min(told + 1, 50) * 1000;
-        if (told <= 49 && Date.now() + wait < deadline - 30000) {
+        if (told <= (m === "qwen" ? 15 : 49) && Date.now() + wait < deadline - 30000) {
           await new Promise((r) => setTimeout(r, wait));
           continue;
         }
