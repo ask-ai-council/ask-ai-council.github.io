@@ -1,0 +1,11 @@
+{
+  "name": "AI COUNCIL 2.0",
+  "short_name": "AI COUNCIL",
+  "description": "Different AIs, one team. They work on your task together and give you one answer.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

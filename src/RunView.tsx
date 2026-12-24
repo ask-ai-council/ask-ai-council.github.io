@@ -1,6 +1,5 @@
-import { useState } from 'react';
-import Markdown from 'react-markdown';
-import gfm from 'remark-gfm';
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { Table } from './Table';
 import { challengesTo, hue, nameOf, stagesOf, turnOf, type Choice, type Live, type Member, type Plan, type Run, type Stage, type Sum } from './council';
 
 /** A finished web page in an answer can be opened and saved. The frame is isolated: the page cannot reach this site or the account. */
@@ -20,7 +19,20 @@ const Final = ({ text }: { text: string }) => {
   const rest = text.replace(/```html?\s*\n[\s\S]*?<\/html>\s*```/i, '').replace(html, '').trim();
   return <><Page html={html} />{rest && <Prose text={rest} />}<details><summary>See the code</summary><div className="prose"><pre><code>{html}</code></pre></div></details></>;
 };
-const Prose = ({ text }: { text: string }) => <div className="prose"><Markdown remarkPlugins={[gfm]}>{text}</Markdown></div>;
+const Rich = lazy(() => import('./Prose'));
+const Prose = ({ text }: { text: string }) => <Suspense fallback={<div className="prose plain">{text}</div>}><Rich text={text} /></Suspense>;
+/** Seconds since this step began, so a long wait never looks like a stop. */
+export function Since() {
+  const [n, setN] = useState(0);
+  useEffect(() => { const from = Date.now(), t = setInterval(() => setN(Math.floor((Date.now() - from) / 1000)), 1000); return () => clearInterval(t); }, []);
+  return n < 3 ? null : <span className="since" aria-hidden="true">{n < 60 ? `${n} s` : `${Math.floor(n / 60)} min ${n % 60} s`}</span>;
+}
+/** A long question is folded, so the answer is never far away. */
+export function Asked({ text }: { text: string }) {
+  const long = text.length > 700 || text.split('\n').length > 12;
+  const [all, setAll] = useState(false);
+  return <div className="asked"><h2 className={long && !all ? 'question fold' : 'question'}>{text}</h2>{long && <button className="text" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Show less' : 'Show all'}</button>}</div>;
+}
 const Who = ({ m }: { m: Member }) => <b className="who" style={hue(m)}>{nameOf(m)}</b>;
 const LABEL: Record<Stage, string> = { plan: 'Assignment', answer: 'Answers', challenge: 'Challenges', reply: 'Replies', verdict: 'Decision', work: 'Work', exchange: 'Exchange', check: 'Check' };
 /** What the server calculated again. */
@@ -50,8 +62,8 @@ function TeamView({ run, live, running, note, canContinue, onContinue }: Props) 
   const copy = () => navigator.clipboard.writeText(v!.final_answer).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800); });
   return (
     <article className="run">
-      <h2 className="question">{run.question}</h2>
-      {running && <p className="deciding pulse" role="status">{v ? 'You can read the answer now. A second AI is still checking it, and corrections will appear here' : doing}</p>}
+      <Asked text={run.question} />
+      {running && <p className="deciding" role="status"><Table seats={team} busy={live?.busy} size={46} /><span className="pulse">{v ? 'You can read the answer now. A second AI is still checking it, and corrections will appear here' : doing}</span><Since key={v ? 'check' : doing} /></p>}
       {!v && !solo && team.length > 0 && (
         <ol className="team" aria-label="The team">
           {team.map((m) => <li key={m} style={hue(m)} className={busy(m) ? 'now' : turnOf(run, m, 'work') || turnOf(run, m, 'exchange') ? 'done' : ''}><Who m={m} /><span>{plan!.roles[m]}</span><small>{state(m)}</small></li>)}
@@ -153,13 +165,13 @@ function DebateView({ run, live, running, note, canContinue, onContinue }: Props
 
   return (
     <article className="run">
-      <h2 className="question">{run.question}</h2>
+      <Asked text={run.question} />
       {!v && running && (
         <ol className="stages" aria-label="Progress">
           {stages.map((s, i) => <li key={s} className={i < at ? 'done' : i === at ? 'now' : ''} aria-current={i === at ? 'step' : undefined}>{LABEL[s]}</li>)}
         </ol>
       )}
-      {!v && running && <p className="deciding pulse" role="status">{live?.stage === 'verdict' ? `${nameOf(judge)} is writing the answer` : team ? live?.stage === 'plan' ? `${nameOf(live.busy[0] ?? run.members[0])} is writing the prompt` : live?.stage === 'answer' && plan ? `${nameOf(plan.lead)} is doing the work` : 'The others are checking it' : 'The council is debating'}</p>}
+      {!v && running && <p className="deciding pulse" role="status">{live?.stage === 'verdict' ? `${nameOf(judge)} is writing the answer` : team ? live?.stage === 'plan' ? `${nameOf(live.busy[0] ?? run.members[0])} is writing the prompt` : live?.stage === 'answer' && plan ? `${nameOf(plan.lead)} is doing the work` : 'The others are checking it' : 'The council is debating'}<Since key={live?.stage} /></p>}
       {v && (
         <section className="verdict" id={`verdict-${run.id}`}>
           <Prose text={v.final_answer} />
@@ -177,12 +189,12 @@ function DebateView({ run, live, running, note, canContinue, onContinue }: Props
           <summary>See the debate</summary>
           {v && (
             <div className="grounds">
-              {v.confidence_reason && <div className="wide"><h4>{v.confidence ? SURE[v.confidence] : 'Confidence'}</h4><p>{v.confidence_reason}</p></div>}
-              {v.strongest_arguments.length > 0 && <div className="wide"><h4>Strongest arguments</h4><ul>{v.strongest_arguments.map((a, i) => <li key={i}>{a.by && <><Who m={a.by} />: </>}{a.text}</li>)}</ul></div>}
-              {v.agreements.length > 0 && <div><h4>Where they agree</h4><ul>{v.agreements.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
-              {v.disagreements.length > 0 && <div><h4>Where they disagree</h4><ul>{v.disagreements.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
-              {v.errors.length > 0 && <div className="wide"><h4>Errors and weaknesses found</h4><ul>{v.errors.map((a, i) => <li key={i}>{a.by && <><Who m={a.by} />: </>}{a.text}</li>)}</ul></div>}
-              {v.evaluation && <div className="wide"><h4>Independent evaluation</h4><p>{v.evaluation}</p></div>}
+              {v.confidence_reason && <div className="wide"><h3>{v.confidence ? SURE[v.confidence] : 'Confidence'}</h3><p>{v.confidence_reason}</p></div>}
+              {v.strongest_arguments.length > 0 && <div className="wide"><h3>Strongest arguments</h3><ul>{v.strongest_arguments.map((a, i) => <li key={i}>{a.by && <><Who m={a.by} />: </>}{a.text}</li>)}</ul></div>}
+              {v.agreements.length > 0 && <div><h3>Where they agree</h3><ul>{v.agreements.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
+              {v.disagreements.length > 0 && <div><h3>Where they disagree</h3><ul>{v.disagreements.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
+              {v.errors.length > 0 && <div className="wide"><h3>Errors and weaknesses found</h3><ul>{v.errors.map((a, i) => <li key={i}>{a.by && <><Who m={a.by} />: </>}{a.text}</li>)}</ul></div>}
+              {v.evaluation && <div className="wide"><h3>Independent evaluation</h3><p>{v.evaluation}</p></div>}
               <p className="wide quiet">Answer written by {nameOf(judge)} ({v.model}){run.members.includes(judge) ? ', which also took part in the debate.' : ', which did not take part in the debate.'}</p>
             </div>
           )}

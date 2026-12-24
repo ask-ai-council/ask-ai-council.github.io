@@ -1,7 +1,7 @@
 // Builds a 3D part from code written by an AI. Runs apart from the page, without network or storage access.
 import * as cad from 'replicad';
 import opencascade from 'replicad-opencascadejs';
-import wasmUrl from 'replicad-opencascadejs/wasm?url';
+import { engine } from './engine';
 
 const NAMES = ['draw', 'drawCircle', 'drawRectangle', 'drawRoundedRectangle', 'drawPolysides', 'drawEllipse', 'makeCylinder', 'makeBox', 'makeSphere'] as const;
 const text = (e: unknown) => (e instanceof Error ? e.message : typeof e === 'number' ? 'The CAD engine rejected an operation (impossible geometry).' : String(e));
@@ -9,7 +9,7 @@ const text = (e: unknown) => (e instanceof Error ? e.message : typeof e === 'num
 self.onmessage = async (msg: MessageEvent<string>) => {
   let ready = false;
   try {
-    const wasmBinary = await fetch(wasmUrl).then((r) => { if (!r.ok) throw new Error('network'); return r.arrayBuffer(); });
+    const wasmBinary = await engine();
     cad.setOC(await opencascade({ wasmBinary } as never));
     ready = true;
     for (const k of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts', 'indexedDB', 'caches', 'BroadcastChannel', 'Worker'])

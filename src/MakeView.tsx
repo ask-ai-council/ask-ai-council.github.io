@@ -1,5 +1,6 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { nameOf } from './council';
+import { Asked, Since } from './RunView';
 import { build, fileName, fileUrl, makeDone, type Built, type MakeRun } from './make';
 
 const Viewer = lazy(() => import('./Viewer'));
@@ -25,10 +26,14 @@ function Part({ run }: { run: MakeRun }) {
   const [part, setPart] = useState<Built | null>(null);
   const [error, setError] = useState('');
   const o = run.output!;
-  useEffect(() => { let on = true; build(o.code!).then((p) => on && setPart(p), (e: Error) => on && setError(e.message)); return () => { on = false; }; }, [o.code]);
+  const box = useRef<HTMLElement>(null);
+  const [seen, setSeen] = useState(false);
+  // An old conversation can hold many parts. Each is built when it comes into view, not all at once.
+  useEffect(() => { const w = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setSeen(true); w.disconnect(); } }, { rootMargin: '300px' }); w.observe(box.current!); return () => w.disconnect(); }, []);
+  useEffect(() => { if (!seen) return; let on = true; build(o.code!).then((p) => on && setPart(p), (e: Error) => on && setError(e.message)); return () => { on = false; }; }, [o.code, seen]);
   const get = (b: Blob, ext: string) => { const u = URL.createObjectURL(b); save(u, `${fileName(o.name ?? 'part')}.${ext}`); setTimeout(() => URL.revokeObjectURL(u), 5000); };
   return (
-    <section className="made">
+    <section className="made" ref={box}>
       <div className="frame">{part ? <Suspense fallback={<p className="quiet">Opening the 3D view</p>}><Viewer part={part} /></Suspense> : <p className="quiet">{error || 'Opening the 3D view'}</p>}</div>
       <div className="facts">
         <h3>{o.name}</h3>
@@ -50,8 +55,8 @@ export function MakeView({ run, doing, note, canContinue, onContinue }: { run: M
   const done = makeDone(run);
   return (
     <article className="run">
-      <h2 className="question">{run.question}</h2>
-      {doing && <p className="deciding pulse" role="status">{doing}</p>}
+      <Asked text={run.question} />
+      {doing && <p className="deciding pulse" role="status">{doing}<Since key={doing.replace(/\d+/g, '')} /></p>}
       {done && (run.kind === 'part' ? <Part run={run} /> : <Media run={run} />)}
       {note && <p className="note" role="status">{note}</p>}
       {!done && !doing && <p className="resume">This is not finished. <button className="soft" disabled={!canContinue} onClick={onContinue}>Continue</button></p>}

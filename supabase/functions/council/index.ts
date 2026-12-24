@@ -299,12 +299,11 @@ async function routeStep(who: Who, db: Db, run: Run, gone: unknown) {
 // ---------- the dashboard ----------
 
 async function overview(who: Who) {
-  const q = await quota(who);
-  const usable = await reachable({ ...who, left: null });
+  const [q, usable, ranked] = await Promise.all([quota(who), reachable({ ...who, left: null }), rank(who, "reasoning")]);
   const ids = who.admin ? [...new Set([...ALL, ...usable])] : usable;
   // Three good AIs from different makers, for someone who opens "My team" the first time.
   const makers = new Set<string>();
-  const suggested = (await rank(who, "reasoning")).filter((m) => makers.size < 3 && !makers.has(info(m).maker) && !!makers.add(info(m).maker));
+  const suggested = ranked.filter((m) => makers.size < 3 && !makers.has(info(m).maker) && !!makers.add(info(m).maker));
   const now = Date.now();
   // "Works" is only said of an AI that has really answered this person in the last two days.
   const stateOf = (m: Member) => {
@@ -336,10 +335,24 @@ async function overview(who: Who) {
 
 // ---------- requests ----------
 
+/** The person a session claims to be. Only used to start reading early: nothing is used until the database has confirmed it. */
+function claimed(auth: string): string | null {
+  try { const id = JSON.parse(atob(auth.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub; return /^[0-9a-f-]{36}$/i.test(id) ? id : null; } catch { return null; }
+}
+/** Work that may finish after the reply has been sent. */
+const after = (p: Promise<void>): Promise<void> => { const edge = (globalThis as Json).EdgeRuntime; if (!edge?.waitUntil) return p; edge.waitUntil(p); return Promise.resolve(); };
+
 async function handle(req: Request): Promise<unknown> {
   const auth = req.headers.get("Authorization") ?? "";
   if (!/^Bearer \S+$/.test(auth)) throw new Fail(401, "signed_out", "Sign in first.");
   const db = database(auth);
+  const sent = await req.text();
+  if (sent.length > 4_000_000) throw new Fail(413, "too_long", "This request is too large.");
+  let body: Json = {};
+  try { body = JSON.parse(sent) ?? {}; } catch { /* handled as an unknown request */ }
+  const guess = ["step", "overview", "test"].includes(body.action) ? claimed(auth) : null;
+  const early = guess ? server("rpc/ac_context", "POST", { p_user: guess }).catch(() => null) : null;
+  const wanted = body.action === "step" && /^[0-9a-f-]{36}$/i.test(String(body.run)) ? db(`/rest/v1/ac_runs?id=eq.${body.run}`).catch(() => null) : null;
   // The database checks the session, so nobody can claim to be someone else.
   const me = await db("/rest/v1/rpc/ac_me", "POST", {}).catch((e) => {
     throw e instanceof Fail && e.status === 500 ? new Fail(401, "signed_out", "Sign in first.") : e;
@@ -347,7 +360,6 @@ async function handle(req: Request): Promise<unknown> {
   if (!me?.id) throw new Fail(401, "signed_out", "Sign in first.");
   if (me.allowed !== true) throw new Fail(403, "not_invited", "This account has not been invited yet.");
 
-  const body: Json = await req.json().catch(() => ({}));
   if (body.action === "connect") return { url: await start(me.id, body.service ?? "openrouter", body.back) };
   if (body.action === "finish") return finish(me.id, body);
   if (body.action === "key") return addKey(me.id, body);
@@ -357,12 +369,15 @@ async function handle(req: Request): Promise<unknown> {
     return { ok: true };
   }
 
-  const own = await server("rpc/ac_context", "POST", { p_user: me.id });
+  const own = (guess === me.id && await early) || await server("rpc/ac_context", "POST", { p_user: me.id });
   const who: Who = {
     id: me.id, admin: me.admin === true, keys: own.keys, health: own.health, links: own.links, spend: own.spend === true,
     local: Array.isArray(body.local) ? Object.keys(SERVICES).filter((s) => SERVICES[s].how === "browser" && body.local.includes(s)) : [],
     given: Array.isArray(body.given) ? body.given.filter((x: Json) => isMember(x?.member)).slice(0, 12) : [],
-    log: (line) => server("ac_usage", "POST", { user_id: me.id, ...line }).then(() => {}, () => console.error("council: usage was not saved")),
+    log: (line) => {
+      const saved = server("ac_usage", "POST", { user_id: me.id, ...line }).then(() => {}, () => console.error("council: usage was not saved"));
+      return line.ok ? after(saved) : saved; // a failure must be known before the next AI is chosen
+    },
   };
   await renew(who);
   if (body.action === "check") { // asks the provider again which models this connection opens
@@ -384,9 +399,6 @@ async function handle(req: Request): Promise<unknown> {
     }
     return { ok: true };
   }
-  // The previous version of the website asks this way.
-  if (body.action === "status")
-    return Object.fromEntries(ALL.map((m) => [m, { connected: !!keyOf(who, m), model: AI[m].model, secret: ENV[AI[m].service] }]));
   if (body.action === "models") {
     if (!isMember(body.member)) throw new Fail(400, "bad_request", "Unknown AI.");
     return { models: await listModels(who, body.member) };
@@ -394,7 +406,7 @@ async function handle(req: Request): Promise<unknown> {
   if (body.action !== "step" || !/^[0-9a-f-]{36}$/i.test(String(body.run))) throw new Fail(400, "bad_request", "Unknown request.");
   if (own.recent >= 60) throw new Fail(429, "too_fast", "You are asking very fast. Wait a minute, then press Continue.");
 
-  const [run]: Run[] = await db(`/rest/v1/ac_runs?id=eq.${body.run}`);
+  const [run]: Run[] = await wanted ?? await db(`/rest/v1/ac_runs?id=eq.${body.run}`);
   if (!run) throw new Fail(404, "gone", "This debate no longer exists.");
   who.quick = run.mode === "auto";
   who.deep = run.plan?.deep === true;

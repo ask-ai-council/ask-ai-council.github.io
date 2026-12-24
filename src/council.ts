@@ -133,6 +133,8 @@ export async function connectPuter() {
   if (!puter.auth.isSignedIn()) throw new Error('Puter was not connected. Try again, and allow the small window to open.');
   markPuter(true);
 }
+/** Fetches Puter's code before the first question needs it. */
+export const warmPuter = () => void loadPuter().catch(() => {});
 export async function leavePuter() { markPuter(false); (await loadPuter()).auth.signOut(); }
 
 const words = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => (typeof x?.text === 'string' ? x.text : '')).join('') : '');
@@ -194,7 +196,7 @@ export async function call<T>(body: Record<string, unknown>, tries = 0, given: G
       body: JSON.stringify({ ...body, local: [...HERE, ...(puterOn() ? ['puter'] : [])], ...(given.length ? { given } : {}) }),
     });
   } catch {
-    throw new CouncilError('offline', 'The council server could not be reached. Check your connection, then press Continue.');
+    throw new CouncilError('offline', 'The council server could not be reached. Check your connection and try again.');
   }
   // Supabase recycles its servers now and then, even mid-step. Finished steps are saved, so asking again is safe.
   if (res.status === 546 && tries < 2) return call<T>(body, tries + 1, given);
@@ -245,6 +247,36 @@ export const deleteConversation = async (id: string) =>
   void must(await supabase.from('ac_conversations').delete().eq('id', id).select());
 export const loadRuns = async (id: string) =>
   must<Run[]>(await supabase.from('ac_runs').select('*,ac_turns(*)').eq('conversation_id', id).order('created_at'));
+// ---------- a quick start ----------
+export interface Start { over: Overview; settings: Settings; chats: Conversation[] }
+const START = 'ac-start';
+/** What this person saw last time on this device. It is removed when they sign out. */
+export function kept(user: string): Start | null {
+  try { const x = JSON.parse(localStorage.getItem(START) ?? 'null'); return x?.user === user && x.over?.members && x.settings?.members ? { over: x.over, settings: { ...DEFAULTS, ...x.settings }, chats: x.chats ?? [] } : null; } catch { return null; }
+}
+export const keep = (user: string, x: Start) => { try { localStorage.setItem(START, JSON.stringify({ user, ...x })); } catch { /* then it starts a little slower */ } };
+export const forget = () => { try { localStorage.removeItem(START); sessionStorage.removeItem('ac-draft'); localStorage.removeItem(WORK); } catch { /* nothing was kept */ } };
+
+// ---------- work that was cut off ----------
+// A phone may close the page while the AIs work. The next visit then continues by itself.
+const WORK = 'ac-working';
+export interface Work { user: string; chat: string; run: string }
+/** Marks a run as being worked on by this page. Returns what to call when it has ended. */
+export function holdWork(w: Work): () => void {
+  try { localStorage.setItem(WORK, JSON.stringify(w)); } catch { /* then it has to be continued by hand */ }
+  let free = () => {};
+  void navigator.locks?.request(`ac-run-${w.run}`, () => new Promise<void>((done) => { free = done; })).catch(() => {});
+  return () => { free(); try { if (localStorage.getItem(WORK)?.includes(w.run)) localStorage.removeItem(WORK); } catch { /* nothing was marked */ } };
+}
+/** The run that a closed page left behind, unless another window is still working on it. */
+export async function lostWork(user: string): Promise<Work | null> {
+  try {
+    const w = JSON.parse(localStorage.getItem(WORK) ?? 'null') as Work | null;
+    if (!w?.run || w.user !== user) return null;
+    return !navigator.locks || await navigator.locks.request(`ac-run-${w.run}`, { ifAvailable: true }, (lock) => !!lock) ? w : null;
+  } catch { return null; }
+}
+
 export const createRun = async (r: Pick<Run, 'conversation_id' | 'question' | 'mode' | 'members' | 'judge' | 'models' | 'kind'>) =>
   ({ ...must<Run>(await supabase.from('ac_runs').insert(r).select().single()), ac_turns: [] as Turn[] });
 
