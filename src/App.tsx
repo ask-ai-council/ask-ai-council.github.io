@@ -101,6 +101,7 @@ function Council({ email }: { email: string }) {
     saveSettings(next).then(() => { if ('spend' in patch) check(); }).catch((e) => setError(say(e)));
   };
 
+  const working = over?.members.filter((m) => m.connected && m.state === 'works').length ?? 0;
   const ready = over ? over.members.filter((m) => m.connected).map((m) => m.id) : [];
   const seated = settings.members.filter((m) => ready.includes(m));
   const busy = live !== null;
@@ -234,7 +235,7 @@ function Council({ email }: { email: string }) {
         <header className="top">
           <button className="icon only-small" onClick={() => setMenu(true)} aria-label="Open conversations"><Menu size={20} /></button>
           <h1>{chats.find((c) => c.id === open)?.title ?? 'New conversation'}</h1>
-          <button className="soft accounts" aria-label={over ? `AI accounts, ${ready.length} ready` : 'AI accounts'} onClick={() => setAccounts(true)} disabled={!over}><Plug size={16} /> <span>{over ? `AI accounts, ${ready.length} ready` : 'AI accounts'}</span></button>
+          <button className="soft accounts" aria-label={working ? `AI accounts, ${working} working` : 'AI accounts'} onClick={() => setAccounts(true)} disabled={!over}><Plug size={16} /> <span>{working ? `AI accounts, ${working} working` : 'AI accounts'}</span></button>
           <button className="soft" aria-label="Settings" onClick={() => setPanel(true)}><Gear size={16} /> <span>Settings</span></button>
         </header>
         {error && <div className="alert" role="alert"><span>{error}</span><button className="icon" onClick={() => setError('')} aria-label="Dismiss"><X size={16} /></button></div>}

@@ -107,6 +107,7 @@ export async function rank(who: Who, task: Task): Promise<Member[]> {
     const h: Health | undefined = who.health.find((x) => x.member === m);
     if (h?.ms) v -= Math.min(12, Math.max(0, (h.ms - 8000) / 4000)); // slow answers cost points
     if (h?.fails) v -= 8 * h.fails;
+    if (h?.ok_at && !h.code) v += 4; // answered this person's last question
     const tries = (h?.good ?? 0) + (h?.bad ?? 0);
     if (tries > 1) v -= 16 * (h!.bad ?? 0) / tries; // often busy or silent, for anyone, in the last two days
     if (service === "ovh") v += 2; // steady, and it does not keep what people write

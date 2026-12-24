@@ -1,0 +1,2 @@
+-- Adds the time of the last real answer (ok_at) to the health list in ac_context.
+-- The applied text is kept in the Supabase migration history under the name "tested".

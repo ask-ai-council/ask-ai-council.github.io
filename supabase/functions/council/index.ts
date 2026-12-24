@@ -297,14 +297,23 @@ async function overview(who: Who) {
   const makers = new Set<string>();
   const suggested = (await rank(who, "reasoning")).filter((m) => makers.size < 3 && !makers.has(info(m).maker) && !!makers.add(info(m).maker));
   const now = Date.now();
+  // "Works" is only said of an AI that has really answered this person in the last two days.
+  const stateOf = (m: Member) => {
+    const h = who.health.find((x) => x.member === m), all = who.health.find((x) => x.member === `${info(m).service}:*` && x.retry_at && Date.parse(x.retry_at) > now);
+    const until = all?.retry_at ?? (h?.retry_at && Date.parse(h.retry_at) > now ? h.retry_at : null);
+    return { state: until ? "resting" : h?.code ? "failed" : h?.ok_at ? "works" : "untested", why: all?.code ?? h?.code ?? null, until, ms: h?.ms ?? null };
+  };
   const services = Object.keys(SERVICES).map((id) => {
     const link = who.links.find((l) => l.service === id), mine = usable.filter((m) => info(m).service === id);
     const lines = who.health.filter((h) => isMember(h.member) && info(h.member).service === id);
     const rest = who.health.find((h) => h.member === `${id}:*` && h.retry_at && Date.parse(h.retry_at) > now);
     const problem = id === "openrouter" && q === "broken" ? "bad_key" : link?.problem ?? null;
+    const each = mine.map(stateOf), works = each.filter((x) => x.state === "works").length;
+    const naps = each.filter((x) => x.state === "resting").sort((a, b) => Date.parse(a.until!) - Date.parse(b.until!)), bad = each.find((x) => x.state === "failed");
+    const state = problem ? "problem" : !mine.length && !link ? "off" : rest ? "resting" : works ? "ready" : each.some((x) => x.state === "untested") || !each.length ? "untested" : naps.length ? "resting" : "failed";
     return {
-      id, state: problem ? "problem" : !mine.length && !link ? "off" : rest ? "resting" : "ready",
-      own: !!link, how: link?.how ?? null, models: mine.length, problem, why: rest?.code ?? null, until: rest?.retry_at ?? null,
+      id, state, works,
+      own: !!link, how: link?.how ?? null, models: mine.length, problem, why: rest?.code ?? (state === "resting" ? naps[0].why : bad?.why ?? null), until: rest?.retry_at ?? (state === "resting" ? naps[0].until : null),
       today: lines.reduce((n, h) => n + (h.today ?? 0), 0), checked_at: link?.checked_at ?? null,
       quota: id === "openrouter" && q && q !== "broken" ? q : null, remaining: lines.find((h) => h.remaining != null)?.remaining ?? null,
     };
@@ -312,7 +321,7 @@ async function overview(who: Who) {
   return {
     admin: who.admin, services, suggested,
     openrouter: who.keys.openrouter ? { broken: q === "broken", quota: q === "broken" ? null : q } : null,
-    members: ids.map((id) => ({ id, name: info(id).name, service: info(id).service, model: info(id).model, connected: usable.includes(id), ...(who.admin && ENV[info(id).service] ? { secret: ENV[info(id).service] } : {}) })),
+    members: ids.map((id) => ({ id, name: info(id).name, service: info(id).service, model: info(id).model, connected: usable.includes(id), ...stateOf(id), ...(who.admin && ENV[info(id).service] ? { secret: ENV[info(id).service] } : {}) })),
   };
 }
 
@@ -356,6 +365,16 @@ async function handle(req: Request): Promise<unknown> {
     return { ok: !problem, problem, models: models.length };
   }
   if (body.action === "overview") return overview(who);
+  if (body.action === "test") { // one tiny real question, so that "works" is never a guess
+    if (own.recent >= 60) throw new Fail(429, "too_fast", "Too many questions in one minute. Wait a moment.");
+    if (!isMember(body.member) || !(await reachable(who)).includes(body.member)) throw new Fail(400, "bad_request", "This AI is not connected.");
+    who.quick = true;
+    try { await ask(who, body.member, modelOf(body.member, null), "You are being tested. Answer with the result only.", "What is 17 + 25?"); } catch (e) {
+      if (e instanceof Fail) return { ok: false, code: e.code, message: e.message };
+      throw e;
+    }
+    return { ok: true };
+  }
   // The previous version of the website asks this way.
   if (body.action === "status")
     return Object.fromEntries(ALL.map((m) => [m, { connected: !!keyOf(who, m), model: AI[m].model, secret: ENV[AI[m].service] }]));

@@ -3,8 +3,8 @@
 
 export type Service = {
   name: string;
-  /** browser: called from the visitor's browser. signin: official sign-in. key: the person's own key. */
-  how: "browser" | "signin" | "key";
+  /** open: needs no account, called by our server. browser: called from the visitor's browser. signin: official sign-in. key: the person's own key. */
+  how: "open" | "browser" | "signin" | "key";
   /** free: cannot cost anything. paid: uses the person's own credits, so Automatic asks first. */
   cost: "free" | "paid";
   base: string;
@@ -22,6 +22,7 @@ export const SERVICES: Record<string, Service> = {
   // ---------- nothing to set up: the visitor's own connection has its own limit ----------
   ovh: { name: "OVHcloud", how: "browser", cost: "free", base: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", max: 8000, about: "Open models hosted in Europe. A small free allowance for each internet connection.", page: "https://endpoints.ai.cloud.ovh.net/" },
   kilo: { name: "Kilo Gateway", how: "browser", cost: "free", base: "https://api.kilo.ai/api/gateway", max: 8000, about: "Free models, about 200 requests an hour. They may learn from what you write.", page: "https://kilo.ai/docs/gateway" },
+  blockrun: { name: "BlockRun", how: "open", cost: "free", base: "https://blockrun.ai/api/v1", max: 8000, about: "Free models, 100 requests an hour shared by all visitors. They may learn from what you write.", page: "https://blockrun.ai/free" },
   // ---------- official sign-in ----------
   puter: { name: "Puter", how: "browser", cost: "free", base: "https://api.puter.com", about: "Claude, ChatGPT, Gemini, Grok and more, on the free monthly allowance of your Puter account.", page: "https://puter.com",
     list: ["claude-haiku-5-5", "gpt-6-luna", "gemini-3.5-flash-lite", "grok-4.3", "deepseek-v4.1-flash", "mistral-medium-2604", "glm-5.3-flash"] },
@@ -38,11 +39,11 @@ export const SERVICES: Record<string, Service> = {
   cloudflare: { name: "Cloudflare Workers AI", how: "key", cost: "free", base: "https://api.cloudflare.com/client/v4/accounts/ACCOUNT/ai/v1", max: 4000, about: "Open models. A free daily amount, no bank card.", page: "https://dash.cloudflare.com/?to=/:account/ai/workers-ai", check: "real",
     list: ["@cf/openai/gpt-oss-120b", "@cf/google/gemma-4-26b-a4b-it", "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/zai-org/glm-4.7-flash", "@cf/mistralai/mistral-small-3.1-24b-instruct"] },
   cohere: { name: "Cohere", how: "key", cost: "free", base: "https://api.cohere.ai/compatibility/v1", about: "1,000 requests a month with a trial key, not for commercial use.", page: "https://dashboard.cohere.com/api-keys" },
-  sambanova: { name: "SambaNova", how: "key", cost: "free", base: "https://api.sambanova.ai/v1", about: "Fast open models. 20 requests a day for each model.", page: "https://cloud.sambanova.ai/apis", check: "real" },
   nvidia: { name: "NVIDIA", how: "key", cost: "free", base: "https://integrate.api.nvidia.com/v1", max: 6000, about: "Many open models, for testing only. NVIDIA checks a phone number.", page: "https://build.nvidia.com/settings/api-keys", prefix: /^nvapi-/, check: "real" },
   modelscope: { name: "ModelScope", how: "key", cost: "free", base: "https://api-inference.modelscope.cn/v1", about: "Chinese open models. Needs an Alibaba account with an identity check.", page: "https://modelscope.cn/my/myaccesstoken", check: "real" },
   // ---------- the person's own paid account ----------
   vercel: { name: "Vercel AI Gateway", how: "key", cost: "paid", base: "https://ai-gateway.vercel.sh/v1", about: "Hundreds of models. $5 of free credit a month; it may ask for a card.", page: "https://vercel.com/dashboard/ai-gateway/api-keys" },
+  sambanova: { name: "SambaNova", how: "key", cost: "paid", base: "https://api.sambanova.ai/v1", about: "Fast open models. Needs a card and bought credit first.", page: "https://cloud.sambanova.ai/apis", check: "real" },
   cerebras: { name: "Cerebras", how: "key", cost: "paid", base: "https://api.cerebras.ai/v1", about: "The fastest answers. A trial credit after adding a card.", page: "https://cloud.cerebras.ai", prefix: /^csk-/, budget: 30000 },
   openai: { name: "OpenAI", how: "key", cost: "paid", base: "https://api.openai.com/v1", about: "ChatGPT's models. The API is paid separately from ChatGPT Plus.", page: "https://platform.openai.com/api-keys", prefix: /^sk-/, budget: 90000 },
   anthropic: { name: "Anthropic", how: "key", cost: "paid", base: "https://api.anthropic.com/v1", about: "Claude's models. The API is paid separately from Claude Pro.", page: "https://platform.claude.com/settings/keys", prefix: /^sk-ant-/, budget: 90000 },
@@ -92,7 +93,8 @@ export function readModels(service: string, data: any): Found[] {
     const makes: unknown = x.architecture?.output_modalities ?? x.output_modalities;
     if (Array.isArray(makes) && makes.length && !makes.includes("text")) continue;
     const price = x.pricing ? Number(x.pricing.prompt ?? x.pricing.input) + Number(x.pricing.completion ?? x.pricing.output) : NaN;
-    if (service === "kilo" && (price !== 0 || /openrouter\/free|contributor/.test(id))) continue;
+    if (service === "kilo" && (price !== 0 || !/free$/.test(id) || /openrouter\/free|contributor/.test(id))) continue; // the others ask for an account
+    if (service === "blockrun" && (x.billing_mode !== "free" || x.available === false)) continue;
     if (s?.only && !s.only.test(id)) continue;
     const ctx = Number(x.context_length ?? x.context_window ?? x.inputTokenLimit ?? x.max_context_length ?? 0);
     if (ctx && ctx < 16000) continue;

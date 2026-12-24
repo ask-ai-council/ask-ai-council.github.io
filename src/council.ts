@@ -85,7 +85,7 @@ export interface Settings {
   models: Partial<Record<Member, string>>;
 }
 export interface ServiceState {
-  id: string; state: 'ready' | 'resting' | 'problem' | 'off'; own: boolean; how: string | null; models: number; today: number;
+  id: string; state: 'ready' | 'untested' | 'resting' | 'failed' | 'problem' | 'off'; works: number; own: boolean; how: string | null; models: number; today: number;
   problem: string | null; why: string | null; until: string | null; checked_at: string | null; quota: { left: number; limit: number } | null; remaining: number | null;
 }
 export interface Overview {
@@ -93,7 +93,7 @@ export interface Overview {
   services: ServiceState[];
   suggested: Member[];
   openrouter: { broken: boolean; quota: { left: number; limit: number } | null } | null;
-  members: { id: Member; name: string; service: string; model: string; connected: boolean; secret?: string }[];
+  members: { id: Member; name: string; service: string; model: string; connected: boolean; state: 'works' | 'untested' | 'resting' | 'failed'; why: string | null; until: string | null; ms: number | null; secret?: string }[];
 }
 export const DEFAULTS: Settings = { members: ['chatgpt', 'claude', 'gemini', 'groq', 'qwen'], spend: false, auto: true, mode: 'team', judge: 'auto', models: {} };
 
@@ -174,6 +174,23 @@ export async function call<T>(body: Record<string, unknown>, tries = 0, given: G
   // The server prepared a question for an AI that this browser has to call itself.
   if (out.ask && given.length < 8) return call<T>(body, 0, [...given, await runHere(out.ask as Asked)]);
   return out as T;
+}
+
+/** Asks each AI one tiny real question, three at a time. A busy or broken one is noted by the server. */
+export async function testAIs(members: Member[], after: (done: number) => void, stopped: () => boolean = () => false) {
+  const queue = [...members];
+  let done = 0;
+  await Promise.all([0, 1, 2].map(async () => {
+    for (let m = queue.shift(); m && !stopped(); m = queue.shift()) {
+      try { await call({ action: 'test', member: m }); } catch (e) {
+        if (!(e instanceof CouncilError && e.code === 'too_fast')) { after(++done); continue; }
+        queue.push(m); // the one-minute limit of this website; go on when it has passed
+        await new Promise((r) => setTimeout(r, 15000));
+        continue;
+      }
+      after(++done);
+    }
+  }));
 }
 
 /** Opens the provider's own sign-in page. The person approves there and comes back to this address. */

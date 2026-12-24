@@ -5,7 +5,7 @@ import { family, readModels, SERVICES, title, type Found } from "./services.ts";
 /** One of the ids below, or "service:model", for example "ovh:gpt-oss-120b". From OpenRouter only free models are accepted. */
 export type Member = string;
 export type Json = Record<string, any>;
-export type Health = { member: string; retry_at: string | null; code?: string | null; remaining?: number | null; ms: number | null; fails: number; good?: number; bad?: number; today?: number };
+export type Health = { member: string; retry_at: string | null; code?: string | null; ok_at?: string | null; remaining?: number | null; ms: number | null; fails: number; good?: number; bad?: number; today?: number };
 export type Info = { name: string; maker: string; service: string; model: string; budget: number };
 export type Link = { service: string; how: string; models: Found[]; checked_at: string | null; expires_at: string | null; problem: string | null };
 /** A reply that the visitor's own browser fetched, for services that count requests per visitor. */
@@ -77,6 +77,7 @@ export const baseOf = (who: Who, service: string) => SERVICES[service].base.repl
 export function keyOf(who: Who, m: Member): string {
   const { service } = info(m);
   if (SERVICES[service].how === "browser") return who.local.includes(service) ? "browser" : "";
+  if (SERVICES[service].how === "open") return "open";
   const own = secretOf(who, service).key;
   if (own) return own;
   // Never a fallback for visitors: these are the administrator's keys.
@@ -121,7 +122,7 @@ export const benchmarks = async () => (await load()).scores;
 const lists: Record<string, { at: number; found: Found[] }> = {}; // public lists of the services that need no account
 async function open(service: string): Promise<Found[]> {
   const s = SERVICES[service];
-  if (s?.how !== "browser") return [];
+  if (s?.how !== "browser" && s?.how !== "open") return [];
   if (s.list) return s.list.map((id) => ({ id }));
   if (Date.now() - (lists[service]?.at ?? 0) < 3600000) return lists[service].found;
   const res = await fetch(`${s.base}/models`, { signal: AbortSignal.timeout(12000) }).catch(() => null);
@@ -131,12 +132,13 @@ async function open(service: string): Promise<Found[]> {
   return found;
 }
 
+const OPEN = Object.keys(SERVICES).filter((s) => SERVICES[s].how === "open");
 /** Every AI this person can use with their own connections. */
 export async function reachable(who: Who): Promise<Member[]> {
   const direct = ALL.filter((m) => keyOf(who, m));
   const same = new Set(direct.map((m) => `${info(m).service}:${info(m).model}`));
   const linked = who.links.filter((l) => who.keys[l.service] && l.service !== "openrouter").flatMap((l) => l.models.map((x) => `${l.service}:${x.id}`));
-  const local = (await Promise.all(who.local.map(async (s) => (await open(s)).map((x) => `${s}:${x.id}`)))).flat();
+  const local = (await Promise.all([...who.local, ...OPEN].map(async (s) => (await open(s)).map((x) => `${s}:${x.id}`)))).flat();
   const free = who.keys.openrouter && who.left !== 0 ? (await load()).free.map((x) => x.id) : [];
   return [...direct, ...[...free, ...local, ...linked].filter((m) => isMember(m) && !same.has(m))];
 }
@@ -156,12 +158,13 @@ const untilMidnight = () => Math.ceil((86400000 - (Date.now() % 86400000)) / 100
 export function explain(who: Who, m: Member, status: number, detail: string, pause = 0): Fail {
   const { name, service } = info(m);
   const own = !!who.keys[service], at = SERVICES[service].name;
-  if (SERVICES[service].how === "browser") {
+  if (["browser", "open"].includes(SERVICES[service].how)) {
     if (/insufficient|usage.?limit|quota|funding|credit/i.test(detail) && service === "puter") return new Fail(429, "quota", "You have used the free allowance of your Puter account for now.", 6 * HOUR);
     if (status === 401 && service === "puter") return new Fail(502, "bad_key", "Puter asks you to sign in again. Open AI accounts and connect it.", HOUR);
     // The provider says how long to wait. An internet address can change, so never rest longer than a day.
     if (status === 429 && pause > 300) return new Fail(429, "limit", `${name} has no free requests left at ${at} for your internet connection right now.`, Math.min(24 * HOUR, Math.ceil(pause)));
     if (status === 429) return new Fail(429, "busy", `${name} is busy. Wait a minute, then press Continue.`, Math.max(60, Math.ceil(pause)));
+    if ([401, 402, 403, 404].includes(status)) return new Fail(502, "bad_model", `${at} does not offer ${name} for free any more.`, 24 * HOUR);
     if (status === 504) return new Fail(504, "slow", `${name} took too long to respond.`, 600);
     return new Fail(502, "down", `${name} is not available at ${at} right now.`, 900);
   }
@@ -251,7 +254,7 @@ async function send(who: Who, m: Member, model: string, system: string, user: st
   } else {
     const about = service === "openrouter" ? (await load()).free.find((x) => x.id === m) : null;
     url = `${baseOf(who, service)}/chat/completions`;
-    headers = { Authorization: `Bearer ${key}`, ...(service === "openrouter" ? { "X-Title": "AI COUNCIL" } : {}) };
+    headers = { ...(key === "open" ? {} : { Authorization: `Bearer ${key}` }), ...(service === "openrouter" ? { "X-Title": "AI COUNCIL" } : {}) };
     body = {
       model,
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
@@ -307,6 +310,8 @@ async function send(who: Who, m: Member, model: string, system: string, user: st
       }
       throw explain(who, m, status, detail);
     }
+    // BlockRun lets another model answer when this one is full. Nobody may speak under a wrong name.
+    if (service === "blockrun" && data?.model && data.model !== model) throw new Fail(429, "busy", `${name} is busy. Wait a minute, then press Continue.`, 300);
     const join = (v: any) => (Array.isArray(v) ? v.filter((x) => !x?.thought && typeof x?.text === "string").map((x) => x.text).join("") : "");
     const out = service === "gemini" ? join(data?.candidates?.[0]?.content?.parts)
       : service === "anthropic" ? join(data?.content)
