@@ -1,32 +1,32 @@
 import type React from 'react';
 import { createClient } from '@supabase/supabase-js';
+import { SERVICES, family, title } from '../supabase/functions/council/services.ts';
 
 // Public browser values, protected by the database's own access rules. AI keys never reach this code.
 const URL = import.meta.env.VITE_SUPABASE_URL as string;
 const KEY = import.meta.env.VITE_SUPABASE_KEY as string;
 // Coming back from OpenRouter: take its one-time code out of the address before anything else reads it.
 const back = new URLSearchParams(window.location.search);
-export const arrived = back.get('state') && back.get('code') ? { state: back.get('state')!, code: back.get('code')! } : null;
+export const arrived = back.get('state') && back.get('code') ? { state: back.get('state')!, code: back.get('code')!, iss: back.get('iss') ?? undefined } : null;
 export const refused = !arrived && back.has('error');
 if (arrived || refused) window.history.replaceState(null, '', window.location.pathname);
 export const supabase = createClient(URL, KEY);
 
-/** 'chatgpt', 'gemini' and so on, or 'openrouter:maker/model:free'. */
+/** 'chatgpt', 'gemini' and so on, or 'service:model', for example 'ovh:gpt-oss-120b'. */
 export type Member = string;
 export type Phase = 'answer' | 'challenge' | 'reply' | 'work' | 'exchange';
 export const SEATS = 6; // more than this makes a debate long and repetitive
 const NAMES: Record<string, string> = { chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', groq: 'Groq', qwen: 'Qwen', deepseek: 'DeepSeek', glm: 'GLM', kimi: 'Kimi', minimax: 'MiniMax' };
 const MAKERS: Record<string, string> = { chatgpt: 'OpenAI', claude: 'Anthropic', gemini: 'Google', groq: 'Groq', qwen: 'Alibaba, through Groq', deepseek: 'DeepSeek, through NVIDIA', glm: 'Z.ai, through NVIDIA', kimi: 'Moonshot, through NVIDIA', minimax: 'MiniMax, through NVIDIA' };
 export const direct = (m: Member) => m in NAMES;
-export const makerOf = (m: Member) => MAKERS[m] ?? 'Free, through OpenRouter';
-// The server has the same function, so both show the same name.
-export const nameOf = (m: Member) => NAMES[m] ?? (m.split('/')[1] ?? m).replace(':free', '').split('-').filter((w) => !/^(it|a\d+b|reasoning)$/.test(w))
-  .map((w) => (/^(glm|gpt|lfm|vl)$/.test(w) || /^\d+b$/.test(w) ? w.toUpperCase() : (w[0] ?? '').toUpperCase() + w.slice(1))).join(' ');
-const HUES = ['chatgpt', 'claude', 'groq', 'qwen', 'deepseek', 'kimi', 'minimax'];
-const HOUSE: Record<string, string> = { 'z-ai': 'glm', google: 'gemini', nvidia: 'chatgpt', openai: 'chatgpt', deepseek: 'deepseek', qwen: 'qwen', moonshotai: 'kimi', minimax: 'minimax' };
+export const serviceOf = (m: Member) => m.split(':')[0];
+export const makerOf = (m: Member) => MAKERS[m] ?? `through ${SERVICES[serviceOf(m)]?.name ?? 'another service'}`;
+export const nameOf = (m: Member) => NAMES[m] ?? title(m.replace(/^[a-z0-9-]+:/, ''));
+const HUES = ['claude', 'groq', 'qwen', 'deepseek', 'kimi', 'minimax'];
+const HOUSE: Record<string, string> = { anthropic: 'claude', openai: 'chatgpt', google: 'gemini', qwen: 'qwen', 'z-ai': 'glm', deepseek: 'deepseek', moonshotai: 'kimi', minimax: 'minimax' };
 /** Each AI keeps one colour everywhere. */
 export const hue = (m: Member) => {
-  const maker = m.replace('openrouter:', '').split('/')[0];
+  const maker = family(m.replace(/^[a-z0-9-]+:/, ''));
   const own = direct(m) ? m : HOUSE[maker] ?? HUES[[...maker].reduce((n, c) => n + c.charCodeAt(0), 0) % HUES.length];
   return { '--hue': `var(--${own})` } as React.CSSProperties;
 };
@@ -78,17 +78,24 @@ export interface Run {
 }
 export interface Settings {
   members: Member[];
+  spend: boolean; // Automatic may use services that cost the person credit
   auto: boolean; // the site chooses the AIs for each question
   mode: 'team' | 'debate' | 'teamwork';
   judge: Member | 'auto';
   models: Partial<Record<Member, string>>;
 }
+export interface ServiceState {
+  id: string; state: 'ready' | 'resting' | 'problem' | 'off'; own: boolean; how: string | null; models: number; today: number;
+  problem: string | null; why: string | null; until: string | null; checked_at: string | null; quota: { left: number; limit: number } | null; remaining: number | null;
+}
 export interface Overview {
   admin: boolean;
+  services: ServiceState[];
+  suggested: Member[];
   openrouter: { broken: boolean; quota: { left: number; limit: number } | null } | null;
   members: { id: Member; name: string; service: string; model: string; connected: boolean; secret?: string }[];
 }
-export const DEFAULTS: Settings = { members: ['chatgpt', 'claude', 'gemini', 'groq', 'qwen'], auto: true, mode: 'team', judge: 'auto', models: {} };
+export const DEFAULTS: Settings = { members: ['chatgpt', 'claude', 'gemini', 'groq', 'qwen'], spend: false, auto: true, mode: 'team', judge: 'auto', models: {} };
 
 export class CouncilError extends Error {
   code: string;
@@ -100,7 +107,54 @@ const must = <T,>(r: { data: T | null; error: { message: string } | null }): T =
   return r.data as T;
 };
 
-export async function call<T>(body: Record<string, unknown>, tries = 0): Promise<T> {
+// ---------- calls made here, in the visitor's own browser ----------
+// These services count requests for each visitor, so the call has to leave from the visitor's own connection.
+
+interface Asked { member: Member; url: string; body: { model: string; messages: { role: string; content: string }[]; max_tokens?: number } }
+interface Given { member: Member; text?: string; tokens?: number; ms?: number; cut?: boolean; status?: number; detail?: string }
+const HERE = Object.keys(SERVICES).filter((s) => SERVICES[s].how === 'browser' && s !== 'puter');
+let puterKey = ''; // remembers, for this person on this device, that Puter is connected
+export const usePuterFor = (user: string) => { puterKey = `ac-puter:${user}`; };
+export const puterOn = () => { try { return !!puterKey && localStorage.getItem(puterKey) === '1'; } catch { return false; } };
+const markPuter = (on: boolean) => { try { if (on) localStorage.setItem(puterKey, '1'); else localStorage.removeItem(puterKey); } catch { /* then it is asked again next time */ } };
+const loadPuter = async () => (await import('@heyputer/puter.js')).default as unknown as {
+  auth: { signIn(): Promise<unknown>; signOut(): void; isSignedIn(): boolean };
+  ai: { chat(m: unknown, o: unknown): Promise<{ message?: { content?: unknown }; usage?: Record<string, unknown>; finish_reason?: string }> };
+};
+/** Puter's own window opens; the account and its allowance belong to the visitor. */
+export async function connectPuter() {
+  const puter = await loadPuter();
+  if (!puter.auth.isSignedIn()) await puter.auth.signIn();
+  if (!puter.auth.isSignedIn()) throw new Error('Puter was not connected. Try again, and allow the small window to open.');
+  markPuter(true);
+}
+export async function leavePuter() { markPuter(false); (await loadPuter()).auth.signOut(); }
+
+const words = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => (typeof x?.text === 'string' ? x.text : '')).join('') : '');
+async function runHere({ member, url, body }: Asked): Promise<Given> {
+  const from = Date.now(), service = serviceOf(member);
+  const late = new Promise<never>((_, no) => setTimeout(() => no(Object.assign(new Error('late'), { late: true })), 75000));
+  try {
+    if (service === 'puter') {
+      const r = await Promise.race([loadPuter().then((p) => p.ai.chat(body.messages, { model: body.model })), late]);
+      return { member, text: words(r?.message?.content), ms: Date.now() - from, cut: r?.finish_reason === 'length' };
+    }
+    if (!HERE.includes(service) || !url.startsWith(`${SERVICES[service].base}/`)) throw new Error('unknown address');
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'omit', referrerPolicy: 'origin', signal: AbortSignal.timeout(75000) });
+    const data = await res.json().catch(() => null);
+    const wrong = data?.error ?? data?.choices?.[0]?.error;
+    if (!res.ok || wrong) return { member, status: res.ok ? Number(wrong?.code) || 502 : res.status, detail: JSON.stringify(wrong ?? data ?? '').slice(0, 1500) };
+    const choice = data?.choices?.[0];
+    return { member, text: words(choice?.message?.content), tokens: Number(data?.usage?.total_tokens) || undefined, ms: Date.now() - from, cut: choice?.finish_reason === 'length' };
+  } catch (e) {
+    const x = e as { late?: boolean; name?: string; message?: string; error?: unknown; code?: string };
+    const slow = x.late || x.name === 'TimeoutError';
+    if (service === 'puter' && /auth|token|sign/i.test(`${x.code} ${x.message}`)) markPuter(false);
+    return { member, status: slow ? 504 : /auth|token|sign/i.test(`${x.code} ${x.message}`) ? 401 : 502, detail: `${x.code ?? ''} ${x.message ?? ''} ${JSON.stringify(x.error ?? '')}`.slice(0, 1500) };
+  }
+}
+
+export async function call<T>(body: Record<string, unknown>, tries = 0, given: Given[] = []): Promise<T> {
   const { data } = await supabase.auth.getSession();
   if (!data.session) throw new CouncilError('signed_out', 'Your session has expired. Sign in again.');
   let res: Response;
@@ -108,22 +162,24 @@ export async function call<T>(body: Record<string, unknown>, tries = 0): Promise
     res = await fetch(`${URL}/functions/v1/council`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${data.session.access_token}`, apikey: KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, local: [...HERE, ...(puterOn() ? ['puter'] : [])], ...(given.length ? { given } : {}) }),
     });
   } catch {
     throw new CouncilError('offline', 'The council server could not be reached. Check your connection, then press Continue.');
   }
   // Supabase recycles its servers now and then, even mid-step. Finished steps are saved, so asking again is safe.
-  if (res.status === 546 && tries < 2) return call<T>(body, tries + 1);
+  if (res.status === 546 && tries < 2) return call<T>(body, tries + 1, given);
   const out = await res.json().catch(() => null);
   if (!res.ok || !out) throw new CouncilError(out?.error?.code ?? 'unknown', out?.error?.message ?? `The council server returned an error (${res.status}).`);
+  // The server prepared a question for an AI that this browser has to call itself.
+  if (out.ask && given.length < 8) return call<T>(body, 0, [...given, await runHere(out.ask as Asked)]);
   return out as T;
 }
 
-/** Opens OpenRouter's own sign-in page. The person approves there and comes back to this address. */
-export async function connect() {
-  const { url } = await call<{ url: string }>({ action: 'connect', back: window.location.origin + window.location.pathname });
-  if (!url.startsWith('https://openrouter.ai/auth?')) throw new CouncilError('unknown', 'The connection could not be started. Try again.');
+/** Opens the provider's own sign-in page. The person approves there and comes back to this address. */
+export async function connect(service: string) {
+  const { url } = await call<{ url: string }>({ action: 'connect', service, back: window.location.origin + window.location.pathname });
+  if (!url.startsWith('https://')) throw new CouncilError('unknown', 'The connection could not be started. Try again.');
   window.location.assign(url);
 }
 export const listInvites = async () => must<{ email: string }[]>(await supabase.from('ac_invites').select('email').order('created_at'));
@@ -183,7 +239,7 @@ function due(r: Run, phase: Phase): Member[] {
 
 export interface Live { stage: Stage; busy: Member[]; failed: Partial<Record<Member, string>> }
 
-const fatal = (e: unknown) => e instanceof CouncilError && ['signed_out', 'not_invited', 'too_fast'].includes(e.code);
+const fatal = (e: unknown) => e instanceof CouncilError && ['signed_out', 'not_invited', 'too_fast', 'paid_only'].includes(e.code);
 
 /**
  * Teamwork: the members improve one shared solution in turn, then help each other once more, then the coordinator finishes it.
@@ -217,7 +273,7 @@ async function runTeam(start: Run, stopped: () => boolean, update: (r: Run, live
       if (fatal(e)) throw e;
       failed[member] = (e as Error).message;
       // With some work already done, a missing colleague is not worth an error.
-      if (run.mode === 'auto' && changes++ < 4) try { await route(); } catch (x) { if (fatal(x) || !worked().length) throw x; }
+      if (changes++ < (run.mode === 'auto' ? 5 : 2)) try { await route(); } catch (x) { if (fatal(x) || !worked().length) throw x; }
     }
   }
   if (!worked().length) throw new Error([...new Set(Object.values(failed))].slice(-2).join(' ') || 'No AI could answer. Press Continue to try again.');

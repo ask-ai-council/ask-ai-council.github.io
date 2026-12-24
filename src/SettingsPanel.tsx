@@ -1,30 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { call, connect, direct, hue, invite, listInvites, makerOf, nameOf, uninvite, type Member, type Overview, type Settings } from './council';
+import { call, direct, hue, invite, listInvites, makerOf, nameOf, uninvite, type Member, type Overview, type Settings } from './council';
 
 const say = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.');
-
-function Account({ over, onCheck }: { over: Overview; onCheck: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const o = over.openrouter;
-  const run = async (f: () => Promise<unknown>) => { setBusy(true); setError(''); try { await f(); } catch (e) { setError(say(e)); } setBusy(false); };
-  return (
-    <>
-      <h3>My AI account</h3>
-      <div className="account">
-        <div><b>OpenRouter</b> <span className={o && !o.broken ? 'ok' : 'off'}>{!o ? 'Not connected' : o.broken ? 'Problem' : 'Connected'}</span></div>
-        {o && !o.broken && <p>{o.quota ? `${o.quota.left} of ${o.quota.limit} free requests left today. ` : ''}{over.members.filter((m) => m.service === 'openrouter').length} free AIs available.</p>}
-        {!o && <p>One free account, many AIs, your own daily limit. No bank card.</p>}
-        <p>{o && !o.broken
-          ? <button className="soft" disabled={busy} onClick={() => run(async () => { await call({ action: 'disconnect', service: 'openrouter' }); await onCheck(); })}>Disconnect</button>
-          : <button className="send" disabled={busy} onClick={() => run(connect)}>{o ? 'Connect again' : 'Connect my AI'}</button>}</p>
-        {error && <p className="warn">{error}</p>}
-      </div>
-      <p className="help">Your key is stored encrypted. This website never shows it, and only free models are used, so nothing is charged. Disconnecting erases it here. To cancel it at OpenRouter too, delete the key named AI COUNCIL on <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">your keys page</a>.</p>
-    </>
-  );
-}
 
 function Invitations() {
   const [list, setList] = useState<string[] | null>(null);
@@ -67,8 +45,6 @@ export function SettingsPanel({ settings, over, onChange, onCheck, onClose }: {
     <dialog ref={box} className="panel" onClose={onClose} onClick={(e) => e.target === box.current && box.current.close()} aria-labelledby="set-title">
       <div className="inner">
         <header><h2 id="set-title">Settings</h2><button className="icon" onClick={() => box.current?.close()} aria-label="Close settings"><X size={20} /></button></header>
-        <Account over={over} onCheck={onCheck} />
-
         <h3>Who finishes the answer</h3>
         <select aria-label="Who finishes the answer" value={settings.judge} onChange={(e) => onChange({ judge: e.target.value })}>
           <option value="auto">Automatic</option>

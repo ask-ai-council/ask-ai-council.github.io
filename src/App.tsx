@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { ArrowUp, Menu, Plus, Settings as Gear, Square, Trash2, X } from 'lucide-react';
+import { ArrowUp, Menu, Plug, Plus, Settings as Gear, Square, Trash2, X } from 'lucide-react';
 import {
-  DEFAULTS, SEATS, CouncilError, arrived, call, connect, createConversation, createRun, deleteConversation, direct, hue, listConversations, loadRuns,
-  loadSettings, nameOf, pickJudge, refused, runCouncil, saveSettings, supabase, touch,
+  DEFAULTS, SEATS, CouncilError, arrived, call, createConversation, createRun, deleteConversation, direct, hue, listConversations, loadRuns,
+  loadSettings, nameOf, pickJudge, refused, runCouncil, saveSettings, supabase, touch, usePuterFor,
   type Conversation, type Live, type Member, type Overview, type Run, type Settings,
 } from './council';
+import { SERVICES } from '../supabase/functions/council/services.ts';
+import { Accounts } from './Accounts';
+import { Picker } from './Picker';
 import { Auth, NewPassword } from './Auth';
 import { RunView } from './RunView';
 import { MakeView } from './MakeView';
@@ -25,6 +28,7 @@ export function App() {
   }, []);
   if (session === undefined) return null;
   if (!session) return <Auth />;
+  usePuterFor(session.user.id);
   if (recovering) return <NewPassword done={() => setRecovering(false)} />;
   return <Council key={session.user.id} email={session.user.email ?? ''} />;
 }
@@ -32,17 +36,18 @@ export function App() {
 const DOING = { plan: 'Assigning the work', answer: 'Writing', work: 'Working', exchange: 'Checking', challenge: 'Challenging', reply: 'Replying', verdict: 'Deciding' };
 const KINDS: [Kind, string][] = [['answer', 'Answer'], ['image', 'Picture'], ['video', 'Video'], ['part', '3D part']];
 const ASK = { answer: 'Ask', image: 'Make picture', video: 'Make video', part: 'Make part' };
-const HINT = { answer: 'Give the team a task or a question', image: 'Describe the picture', video: 'Describe the video: the subject and what happens', part: 'Describe the part with its dimensions in millimetres' };
+const HINT = { answer: 'Ask anything', image: 'Describe the picture', video: 'Describe the video: the subject and what happens', part: 'Describe the part with its dimensions in millimetres' };
 const say = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.');
 
 /** A code from OpenRouter works once, so it is sent once even if this screen is drawn again. */
 let finishing: Promise<unknown> | null = null;
-const finish = () => (finishing ??= call({ action: 'finish', ...arrived }));
+const finish = () => (finishing ??= call({ action: 'finish', ...arrived, back: window.location.origin + window.location.pathname })) as Promise<{ service: string }>;
 
 function Council({ email }: { email: string }) {
   const [over, setOver] = useState<Overview | null>(null);
   const [waiting, setWaiting] = useState(false); // signed in, but not invited yet
-  const [linking, setLinking] = useState(false);
+  const [accounts, setAccounts] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [good, setGood] = useState('');
   const [settings, setSettings] = useState<Settings>(DEFAULTS);
   const [chats, setChats] = useState<Conversation[]>([]);
@@ -62,20 +67,19 @@ function Council({ email }: { email: string }) {
   const stop = useRef(false);
   const openRef = useRef<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  // Ready to type on a computer. On a phone this would open the keyboard over the page.
+  useEffect(() => { if (!open && matchMedia('(hover: hover)').matches) box.current?.focus(); }, [open]);
 
   const check = useCallback(async () => {
     try { setOver(await call<Overview>({ action: 'overview' })); setWaiting(false); } catch (e) {
       if (e instanceof CouncilError && e.code === 'not_invited') setWaiting(true); else setError(say(e));
     }
   }, []);
-  const link = async () => {
-    setLinking(true); setError('');
-    try { await connect(); } catch (e) { setError(say(e)); setLinking(false); }
-  };
   useEffect(() => {
     (async () => {
-      if (refused) setError('OpenRouter was not connected. You can try again whenever you like.');
-      if (arrived) try { await finish(); setGood('Your OpenRouter account is connected. Ask your first question.'); } catch (e) { setError(say(e)); }
+      if (refused) { setError('Nothing was connected. You can try again whenever you like.'); setAccounts(true); }
+      if (arrived) try { const { service } = await finish(); setGood(`${SERVICES[service]?.name ?? 'Your account'} is connected.`); setAccounts(true); } catch (e) { setError(say(e)); }
       await check();
     })();
     loadSettings().then(setSettings).catch((e) => setError(say(e)));
@@ -94,7 +98,7 @@ function Council({ email }: { email: string }) {
   const change = (patch: Partial<Settings>) => {
     const next = { ...settings, ...patch };
     setSettings(next);
-    saveSettings(next).catch((e) => setError(say(e)));
+    saveSettings(next).then(() => { if ('spend' in patch) check(); }).catch((e) => setError(say(e)));
   };
 
   const ready = over ? over.members.filter((m) => m.connected).map((m) => m.id) : [];
@@ -103,7 +107,7 @@ function Council({ email }: { email: string }) {
   const auto = settings.auto;
   const mode = auto ? 'auto' : settings.mode === 'debate' ? 'debate' : 'team';
   const judge = auto ? null : pickJudge(settings.judge, seated, ready);
-  const blocked = !over ? '' : !ready.length ? 'Connect your AI account to start.' : kind === 'answer' && !auto && seated.length < 2 ? 'Choose at least two AIs.' : '';
+  const blocked = !over ? '' : !ready.length ? 'Connect an AI under AI accounts to start.' : kind === 'answer' && !auto && seated.length < 2 ? 'Choose at least two AIs.' : '';
   const about = kind === 'image' ? 'Free. Do not include confidential details: a public service draws it.'
     : kind === 'video' ? `Free and silent: ${shots === 1 ? 'one AI picture filmed from three angles. Takes about 15 seconds.' : `${shots} AI pictures. The free service draws one every 45 seconds, so allow ${shots === 2 ? 'a minute' : 'two minutes'}.`}`
     : kind === 'part' ? 'You get a 3D view and a STEP file that opens in SolidWorks.'
@@ -112,9 +116,7 @@ function Council({ email }: { email: string }) {
     : `Everyone answers, then they challenge each other.${judge ? ` ${nameOf(judge)} writes the decision.` : ''}`;
   const work = (next: 'auto' | 'team' | 'debate') => {
     if (next === 'auto') return change({ auto: true });
-    // Start with a sensible table when none has been chosen yet: up to three AIs from different makers.
-    const makers = new Set<string>();
-    const start = seated.length >= 2 ? settings.members : ready.filter((m) => { const k = m.split('/')[0]; return makers.size < 3 && !makers.has(k) && makers.add(k); });
+    const start = seated.length >= 2 ? settings.members : over?.suggested ?? [];
     change({ auto: false, mode: next, members: start });
   };
 
@@ -147,7 +149,7 @@ function Council({ email }: { email: string }) {
     } finally {
       setDoing('');
       setLive(null);
-      if (over?.openrouter) check(); // shows how many free requests are left
+      check(); // shows what is left at each provider
     }
   };
 
@@ -202,8 +204,7 @@ function Council({ email }: { email: string }) {
       <div className="alt"><button onClick={() => supabase.auth.signOut()}>Sign out</button></div>
     </div></div>
   );
-  const quota = over?.openrouter?.quota;
-  const welcome = over && !ready.length;
+  const trouble = over?.services.filter((s) => s.state === 'problem') ?? [];
   return (
     <div className="app">
       {menu && <div className="shade" onClick={() => setMenu(false)} />}
@@ -229,38 +230,26 @@ function Council({ email }: { email: string }) {
         <div className="foot"><span title={email}>{email}</span><button onClick={() => supabase.auth.signOut()}>Sign out</button></div>
       </aside>
 
-      <main>
+      <main className={open ? '' : 'home'}>
         <header className="top">
           <button className="icon only-small" onClick={() => setMenu(true)} aria-label="Open conversations"><Menu size={20} /></button>
           <h1>{chats.find((c) => c.id === open)?.title ?? 'New conversation'}</h1>
-          {quota && <span className={quota.left < 6 ? 'left low' : 'left'} title="Free OpenRouter requests left today, in your own account">{quota.left} of {quota.limit} free today</span>}
-          <button className="soft" onClick={() => setPanel(true)}><Gear size={16} /> <span>Settings</span></button>
+          <button className="soft accounts" aria-label={over ? `AI accounts, ${ready.length} ready` : 'AI accounts'} onClick={() => setAccounts(true)} disabled={!over}><Plug size={16} /> <span>{over ? `AI accounts, ${ready.length} ready` : 'AI accounts'}</span></button>
+          <button className="soft" aria-label="Settings" onClick={() => setPanel(true)}><Gear size={16} /> <span>Settings</span></button>
         </header>
         {error && <div className="alert" role="alert"><span>{error}</span><button className="icon" onClick={() => setError('')} aria-label="Dismiss"><X size={16} /></button></div>}
 
         {good && <div className="alert ok" role="status"><span>{good}</span><button className="icon" onClick={() => setGood('')} aria-label="Dismiss"><X size={16} /></button></div>}
-        {over?.openrouter?.broken && <div className="alert" role="alert"><span>OpenRouter no longer accepts your connection.</span><button className="soft" onClick={link}>Connect again</button></div>}
+        {trouble.length > 0 && !accounts && <div className="alert" role="alert"><span>{trouble.map((s) => SERVICES[s.id].name).join(' and ')} needs your attention.</span><button className="soft" onClick={() => setAccounts(true)}>Open AI accounts</button></div>}
 
         <div className="scroll">
           <div className="page">
-            {!open && (welcome ? (
+            {!open && (
               <div className="empty">
-                <h2>Connect your own AI account</h2>
-                <p>You use your own free account and your own daily limit. Nobody else can use it.</p>
-                <ol className="how">
-                  <li>Press the button. OpenRouter opens: one free account with many AIs.</li>
-                  <li>Sign in or create your account there. No bank card is needed.</li>
-                  <li>Approve AI COUNCIL. You come back here and can start.</li>
-                </ol>
-                <button className="send big" disabled={linking} onClick={link}>{linking ? 'Opening OpenRouter' : 'Connect my AI'}</button>
-                <p className="fine">Free accounts get about 50 requests a day. Some free models may keep what you write, so leave out confidential details. You can disconnect at any time in Settings.</p>
+                <h2>What would you like to ask the AI Council?</h2>
+                <p>Ask multiple AI models. Compare their answers. Discover the best response.</p>
               </div>
-            ) : (
-              <div className="empty">
-                <h2>Give the team a task</h2>
-                <p>Different AIs work on one shared solution and you get one answer. They can also make a picture, a video, or a 3D part for SolidWorks: choose below the box.</p>
-              </div>
-            ))}
+            )}
             {runs.map((r) => r.kind && r.kind !== 'answer' ? (
               <MakeView key={r.id} run={r as MakeRun} doing={live?.run === r.id ? doing || 'Starting' : ''} note={notes[r.id]} canContinue={!busy} onContinue={() => go(r)} />
             ) : (
@@ -274,24 +263,25 @@ function Council({ email }: { email: string }) {
         <footer className="desk">
           <div className="page">
             {!auto && ready.length > 0 && <div className="seats" role="group" aria-label="Who takes part">
-              {ready.map((m) => {
-                const on = seated.includes(m);
+              {seated.map((m) => {
+                const on = true;
                 const working = !!now?.busy.includes(m);
                 return (
-                  <button key={m} style={hue(m)} className={`seat${direct(m) ? ` ${m}` : ''}${on ? ' on' : ''}${working ? ' working' : ''}`} aria-pressed={on} disabled={busy} onClick={() => toggle(m)}>
+                  <button key={m} style={hue(m)} className={`seat${direct(m) ? ` ${m}` : ''}${on ? ' on' : ''}${working ? ' working' : ''}`} aria-pressed={on} disabled={busy} title={`Take ${nameOf(m)} out`} onClick={() => toggle(m)}>
                     <b>{nameOf(m)}</b>
-                    <small>{working ? DOING[now!.stage] : on ? 'Taking part' : 'Sitting out'}</small>
+                    <small>{working ? DOING[now!.stage] : direct(m) ? 'Your key' : SERVICES[m.split(':')[0]]?.name}</small>
                   </button>
                 );
               })}
+              <button className="seat add" disabled={busy} onClick={() => setPicking(true)}><b>{seated.length ? 'Change team' : 'Choose AIs'}</b><small>{ready.length} ready</small></button>
             </div>}
             <div className="ask">
-              <textarea aria-label="Your question" value={question} maxLength={12000} rows={2} placeholder={HINT[kind]}
+              <textarea aria-label="Your question" value={question} maxLength={12000} ref={box} rows={1} placeholder={HINT[kind]}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
               {busy
-                ? <button className="send stop" onClick={() => { stop.current = true; }}><Square size={14} fill="currentColor" /> Stop</button>
-                : <button className="send" onClick={send} disabled={!question.trim() || !!blocked || !over}><ArrowUp size={17} /> {ASK[kind]}</button>}
+                ? <button className="go stop" aria-label="Stop" title="Stop" onClick={() => { stop.current = true; }}><Square size={14} fill="currentColor" /></button>
+                : <button className="go" aria-label={ASK[kind]} title={ASK[kind]} onClick={send} disabled={!question.trim() || !!blocked || !over}><ArrowUp size={20} strokeWidth={2.4} /></button>}
             </div>
             <div className="under">
               <div className="modes" role="group" aria-label="What to make">
@@ -318,6 +308,8 @@ function Council({ email }: { email: string }) {
         </footer>
       </main>
       {panel && over && <SettingsPanel settings={settings} over={over} onChange={change} onCheck={check} onClose={() => setPanel(false)} />}
+      {accounts && over && <Accounts over={over} settings={settings} onSettings={change} onCheck={check} onClose={() => setAccounts(false)} />}
+      {picking && <Picker ready={ready} seated={seated} onToggle={toggle} onClose={() => setPicking(false)} />}
     </div>
   );
 }
