@@ -77,6 +77,12 @@ export async function ask(m: Member, model: string, system: string, user: string
     };
   }
 
+  // Google's free servers are sometimes busy or hang: then use its older model instead of waiting.
+  const lite = m === "gemini" && model.includes("flash-lite") && model !== SPARE;
+  const spare = () => {
+    url = url.replace(encodeURIComponent(model), SPARE);
+    delete body.generationConfig.thinkingConfig;
+  };
   for (let attempt = 1; ; attempt++) {
     let res: Response;
     try {
@@ -84,17 +90,20 @@ export async function ask(m: Member, model: string, system: string, user: string
         method: "POST",
         headers: { "Content-Type": "application/json", ...headers },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(Math.max(5000, Math.min(60000, deadline - Date.now()))),
+        signal: AbortSignal.timeout(Math.max(5000, Math.min(lite && attempt === 1 ? 15000 : 60000, deadline - Date.now()))),
       });
     } catch {
+      if (lite && attempt === 1) {
+        spare();
+        continue;
+      }
       throw new Fail(504, "slow", `${AI[m].name} (${model}) took too long to respond. Press Continue, or choose a faster model in Settings.`);
     }
     const data: any = await res.json().catch(() => null);
     if (!res.ok) {
       const detail = JSON.stringify(data?.error ?? data ?? "").slice(0, 2000);
-      if (attempt === 1 && m === "gemini" && res.status === 503 && model !== SPARE) { // busy: use the older model at once
-        url = url.replace(encodeURIComponent(model), SPARE);
-        delete body.generationConfig.thinkingConfig;
+      if (lite && attempt === 1 && res.status === 503) {
+        spare();
         continue;
       }
       const noCredit = /insufficient_quota|credit balance/i.test(detail);
