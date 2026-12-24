@@ -55,7 +55,10 @@ export async function ask(m: Member, model: string, system: string, user: string
     body = {
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: user }] }],
-      ...(json ? { generationConfig: { responseMimeType: "application/json" } } : {}),
+      generationConfig: {
+        ...(json ? { responseMimeType: "application/json" } : {}),
+        ...(/^gemini-3\.[5-9]-flash-lite/.test(model) ? { thinkingConfig: { thinkingLevel: "MEDIUM" } } : {}), // thinks for about 5 s; the larger models take 25 s or more
+      },
     };
   } else if (m === "claude") {
     url = "https://api.anthropic.com/v1/messages";
@@ -68,8 +71,8 @@ export async function ask(m: Member, model: string, system: string, user: string
       model,
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
       ...(json ? { response_format: { type: "json_object" } } : {}),
-      ...(m === "groq" ? { max_completion_tokens: 2500 } : {}),
-      ...(m === "groq" && model.includes("gpt-oss") ? { reasoning_effort: "low" } : {}),
+      ...(m === "groq" ? { max_completion_tokens: 3000 } : {}),
+      ...(m === "groq" && model.includes("gpt-oss") ? { reasoning_effort: "medium" } : {}),
     };
   }
 
@@ -103,6 +106,10 @@ export async function ask(m: Member, model: string, system: string, user: string
     const out = m === "gemini" ? join(data?.candidates?.[0]?.content?.parts)
       : m === "claude" ? join(data?.content)
       : data?.choices?.[0]?.message?.content;
+    if (attempt === 1 && body.reasoning_effort === "medium" && !String(out ?? "").trim()) { // all the room went into thinking
+      body.reasoning_effort = "low";
+      continue;
+    }
     if (typeof out !== "string" || !out.trim()) throw new Fail(502, "empty", `${AI[m].name} returned an empty answer. Press Continue to try again.`);
     return out.trim();
   }
