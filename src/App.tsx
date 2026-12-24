@@ -9,7 +9,7 @@ import {
 import { Auth, NewPassword } from './Auth';
 import { RunView } from './RunView';
 import { MakeView } from './MakeView';
-import { PRICE, deleteFiles, makeDone, runMake, type Kind, type MakeRun, type Shape } from './make';
+import { deleteFiles, makeDone, runMake, type Kind, type MakeRun, type Shape } from './make';
 import { SettingsPanel } from './SettingsPanel';
 
 export function App() {
@@ -32,7 +32,7 @@ export function App() {
 const DOING = { plan: 'Assigning the work', answer: 'Writing', challenge: 'Challenging', reply: 'Replying', verdict: 'Deciding' };
 const KINDS: [Kind, string][] = [['answer', 'Answer'], ['image', 'Picture'], ['video', 'Video'], ['part', '3D part']];
 const ASK = { answer: 'Ask', image: 'Make picture', video: 'Make video', part: 'Make part' };
-const HINT = { answer: 'Ask the council a question', image: 'Describe the picture', video: 'Describe the video: the scene, the movement, the sound', part: 'Describe the part with its dimensions in millimetres' };
+const HINT = { answer: 'Ask the council a question', image: 'Describe the picture', video: 'Describe the video: the subject and what happens', part: 'Describe the part with its dimensions in millimetres' };
 const say = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.');
 
 function Council({ email }: { email: string }) {
@@ -45,7 +45,7 @@ function Council({ email }: { email: string }) {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [kind, setKind] = useState<Kind>('answer');
   const [shape, setShape] = useState<Shape>('wide');
-  const [seconds, setSeconds] = useState(4);
+  const [shots, setShots] = useState(3);
   const [doing, setDoing] = useState('');
   const [question, setQuestion] = useState('');
   const [error, setError] = useState('');
@@ -88,13 +88,11 @@ function Council({ email }: { email: string }) {
   const mode = pair ? 'teamwork' : settings.mode;
   const judge = status && ready.length ? pickJudge(settings.judge, seated, status) : null;
   const blocked = !status ? ''
-    : kind === 'image' ? (ready.includes('chatgpt') || ready.includes('gemini') ? '' : 'Pictures need ChatGPT or Gemini. Connect one in Settings.')
-    : kind === 'video' ? (ready.includes('gemini') ? '' : 'Videos need Gemini. Connect it in Settings.')
-    : kind === 'part' ? (ready.length ? '' : 'Connect an AI in Settings to start.')
+    : kind !== 'answer' ? (ready.length ? '' : 'Connect an AI in Settings to start.')
     : ready.length < 2 ? 'Connect at least two AIs in Settings to start.'
     : seated.length < 2 ? 'Choose at least two AIs.' : '';
-  const about = kind === 'image' ? `${ready.includes('chatgpt') ? 'ChatGPT' : 'Gemini'} draws it. Each picture uses a few cents of your credit at most.`
-    : kind === 'video' ? `Gemini films it with sound. About $${(seconds * PRICE).toFixed(2)}, charged to your Google account.`
+  const about = kind === 'image' ? 'Free. Do not include confidential details: a public service draws it.'
+    : kind === 'video' ? 'Free and silent: AI pictures filmed with camera movement. Takes about a minute.'
     : kind === 'part' ? 'You get a 3D view and a STEP file that opens in SolidWorks.'
     : pair ? 'ChatGPT writes the prompt and Claude does the work.'
     : mode === 'debate' ? `Everyone answers, then they challenge each other.${judge ? ` ${NAME[judge]} writes the decision.` : ''}`
@@ -108,12 +106,12 @@ function Council({ email }: { email: string }) {
     let missing: Live['failed'] = {};
     try {
       if (run.kind && run.kind !== 'answer') {
-        const end = await runMake(run as MakeRun, { shape, seconds }, () => stop.current, (r, text) => {
+        const end = await runMake(run as MakeRun, { shape, shots }, () => stop.current, (r, text) => {
           setRuns((all) => all.map((x) => (x.id === r.id ? r : x)));
           setDoing(text);
         });
         setRuns((all) => all.map((x) => (x.id === end.id ? end : x)));
-        if (!makeDone(end)) setNotes((n) => ({ ...n, [run.id]: end.kind === 'video' ? 'Stopped waiting. Google is still making the video: press Continue to fetch it.' : 'Stopped. What was done so far is saved.' }));
+        if (!makeDone(end)) setNotes((n) => ({ ...n, [run.id]: end.kind === 'video' ? 'Stopped. The pictures already drawn are saved.' : 'Stopped. What was done so far is saved.' }));
         return;
       }
       const last = await runCouncil(run, () => stop.current, (r, state) => {
@@ -238,7 +236,7 @@ function Council({ email }: { email: string }) {
             <div className="ask">
               <textarea aria-label="Your question" value={question} maxLength={12000} rows={2} placeholder={HINT[kind]}
                 onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (kind !== 'video') send(); } }} />
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
               {busy
                 ? <button className="send stop" onClick={() => { stop.current = true; }}><Square size={14} fill="currentColor" /> Stop</button>
                 : <button className="send" onClick={send} disabled={!question.trim() || !!blocked || !judge}><ArrowUp size={17} /> {ASK[kind]}</button>}
@@ -260,10 +258,10 @@ function Council({ email }: { email: string }) {
               )}
               {kind === 'video' && (
                 <div className="modes" role="group" aria-label="Length">
-                  {[4, 8, 15].map((x) => <button key={x} aria-pressed={seconds === x} disabled={busy} onClick={() => setSeconds(x)}>{x} s</button>)}
+                  {[2, 3, 4].map((x) => <button key={x} aria-pressed={shots === x} disabled={busy} onClick={() => setShots(x)}>{x} shots</button>)}
                 </div>
               )}
-              <span className={blocked ? 'warn' : kind === 'video' ? 'price' : ''}>{blocked || about}</span>
+              <span className={blocked ? 'warn' : kind === 'image' || kind === 'video' ? 'price' : ''}>{blocked || about}</span>
             </div>
           </div>
         </footer>

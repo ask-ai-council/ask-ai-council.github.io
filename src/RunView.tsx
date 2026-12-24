@@ -83,6 +83,9 @@ export function RunView({ run, live, running, note, canContinue, onContinue }: {
         </section>
       )}
       {note && <p className="note" role="status">{note}</p>}
+      {!running && v && run.plan?.instead_of === 'claude' && (
+        <p className="handoff"><a href={`https://claude.ai/new?q=${encodeURIComponent(run.plan.brief.slice(0, 6000))}`} target="_blank" rel="noreferrer">Open this prompt in your own Claude account</a> to see its answer for free.</p>
+      )}
       {!running && !v && <p className="resume">This {team ? 'task' : 'debate'} is not finished. <button className="soft" disabled={!canContinue} onClick={onContinue}>Continue</button></p>}
 
       {(run.plan || run.ac_turns.length > 0) && (

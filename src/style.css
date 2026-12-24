@@ -84,7 +84,7 @@ details summary { cursor: pointer; font-weight: 600; padding: 8px 0; } details .
 .grounds .wide { grid-column: 1 / -1; max-width: 800px; } .grounds h4 { font-size: 15px; margin-bottom: 6px; } .grounds ul { padding-left: 18px; } .grounds li + li { margin-top: 6px; }
 .verdict footer { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; font-size: 13px; color: var(--ink-2); }
 .record { margin-top: 18px; } .record > summary { font-size: 16px; width: fit-content; }
-.note { margin-top: 18px; padding: 10px 14px; background: #f3e6bf; color: #4d3a0b; max-width: 800px; } .deciding, .resume { margin-top: 28px; font-size: 16px; } .resume .soft { margin-left: 8px; }
+.note { margin-top: 18px; padding: 10px 14px; background: #f3e6bf; color: #4d3a0b; max-width: 800px; } .handoff { margin-top: 16px; } .handoff a { color: var(--gemini); font-weight: 600; } .deciding, .resume { margin-top: 28px; font-size: 16px; } .resume .soft { margin-left: 8px; }
 
 .made { margin-top: 24px; background: var(--paper); border-top: 8px solid var(--brass); }
 .made .frame { display: grid; place-items: center; min-height: 200px; } .made img, .made video { display: block; max-width: 100%; max-height: 70vh; }
@@ -111,7 +111,7 @@ details summary { cursor: pointer; font-weight: 600; padding: 8px 0; } details .
 .panel .inner { padding: 18px 26px 40px; } .panel header { display: flex; justify-content: space-between; align-items: center; } .panel h2 { font-size: 22px; } .panel h3 { font-size: 16px; margin: 26px 0 4px; }
 .help { color: var(--ink-2); font-size: 14px; margin: 4px 0 8px; } .links { list-style: none; padding: 0; margin: 12px 0 14px; }
 .links li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 14px 0; border-top: 1px solid var(--rule); } .links small { color: var(--ink-2); } .links label, .links p { grid-column: 1 / -1; font-size: 14px; color: var(--ink-2); } .links .warn { color: var(--red); }
-.links .ok { color: var(--chatgpt); font-weight: 600; } .links .off { color: var(--ink-2); } .links code { font-size: 13px; background: var(--room); padding: 2px 5px; user-select: all; }
+.links .ok { color: var(--chatgpt); font-weight: 600; } .links .off { color: var(--ink-2); } .links code, .help code { font-size: 13px; background: var(--room); padding: 2px 5px; user-select: all; }
 .panel select { width: 100%; margin-top: 4px; padding: 9px 10px; border: 1px solid var(--ink-2); border-radius: 6px; background: #fff; color: var(--ink); }
 
 .door { min-height: 100%; display: grid; place-items: center; padding: 24px; background: var(--baize); } .door form { width: min(420px, 100%); background: var(--paper); border-top: 8px solid var(--brass); padding: 30px 32px 26px; display: grid; gap: 16px; }

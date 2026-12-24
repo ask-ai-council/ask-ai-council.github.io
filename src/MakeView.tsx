@@ -16,7 +16,7 @@ function Media({ run }: { run: MakeRun }) {
   return (
     <section className="made">
       <div className="frame">{url && (run.kind === 'image' ? <img src={url} alt={run.question} /> : <video src={url} controls playsInline />)}</div>
-      <footer><span>Made by {NAME[run.output!.by!]} ({run.output!.model})</span><button className="soft" onClick={() => fileUrl(path, name).then((u) => save(u, name), (e: Error) => setError(e.message))}>Download</button></footer>
+      <footer><span>{run.kind === 'video' ? 'Filmed in your browser from pictures' : 'Drawn'} by {run.output!.by}, free</span><button className="soft" onClick={() => fileUrl(path, name).then((u) => save(u, name), (e: Error) => setError(e.message))}>Download</button></footer>
     </section>
   );
 }
@@ -54,6 +54,13 @@ export function MakeView({ run, doing, note, canContinue, onContinue }: { run: M
       {done && (run.kind === 'part' ? <Part run={run} /> : <Media run={run} />)}
       {note && <p className="note" role="status">{note}</p>}
       {!done && !doing && <p className="resume">This is not finished. <button className="soft" disabled={!canContinue} onClick={onContinue}>Continue</button></p>}
+      {o?.shots && (
+        <details className="record">
+          <summary>See how it was made</summary>
+          <p className="by">{NAME[o.briefBy!]} wrote {o.shots.length > 1 ? 'these prompts, one for each shot' : 'this prompt'}.</p>
+          <ol className="prose">{o.shots.map((x, i) => <li key={i}>{x.prompt}</li>)}</ol>
+        </details>
+      )}
       {run.kind === 'part' && o?.brief && (
         <details className="record">
           <summary>See how it was made</summary>

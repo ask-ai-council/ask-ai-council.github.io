@@ -48,6 +48,9 @@ export function SettingsPanel({ settings, status, onChange, onCheck, onClose, ma
         </ul>
         <button className="soft" disabled={checking} onClick={async () => { setChecking(true); await onCheck(); setChecking(false); }}>{checking ? 'Checking' : 'Check connections'}</button>
 
+        <h3>Better free pictures</h3>
+        <p className="help">Pictures and videos already work for free. For sharper ones without a watermark, open a free Cloudflare account (no card), then add two secrets in Supabase: <code>CLOUDFLARE_ACCOUNT_ID</code> and <code>CLOUDFLARE_API_TOKEN</code>, made with the Workers AI template.</p>
+
         <h3>Who writes the decision</h3>
         <select aria-label="Who writes the decision" value={settings.judge} onChange={(e) => onChange({ judge: e.target.value as Settings['judge'] })}>
           <option value="auto">Automatic: an AI outside the debate when possible</option>
