@@ -10,6 +10,7 @@ export const AI: Record<Member, { name: string; key: string; model: string; budg
   gemini: { name: "Gemini", key: "GEMINI_API_KEY", model: "gemini-3.5-flash-lite", budget: 90000 },
   groq: { name: "Groq", key: "GROQ_API_KEY", model: "openai/gpt-oss-120b", budget: 12000 },
 };
+const SPARE = "gemini-3.1-flash-lite";
 export const ALL = Object.keys(AI) as Member[];
 export const isMember = (v: unknown): v is Member => typeof v === "string" && ALL.includes(v as Member);
 export const keyOf = (m: Member) => (Deno.env.get(AI[m].key) ?? "").trim();
@@ -91,6 +92,11 @@ export async function ask(m: Member, model: string, system: string, user: string
     const data: any = await res.json().catch(() => null);
     if (!res.ok) {
       const detail = JSON.stringify(data?.error ?? data ?? "").slice(0, 2000);
+      if (attempt === 1 && m === "gemini" && res.status === 503 && model !== SPARE) { // busy: use the older model at once
+        url = url.replace(encodeURIComponent(model), SPARE);
+        delete body.generationConfig.thinkingConfig;
+        continue;
+      }
       const noCredit = /insufficient_quota|credit balance/i.test(detail);
       if (attempt === 1 && !noCredit && [429, 500, 502, 503, 529].includes(res.status)) {
         const told = Number(res.headers.get("retry-after")) || Number(detail.match(/retryDelay[^\d]*(\d+)/)?.[1]) || 4;
