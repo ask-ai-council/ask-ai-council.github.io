@@ -44,6 +44,8 @@ export function explain(m: Member, status: number, detail: string): Fail {
     return new Fail(502, "no_credit", `${name} sat this one out: its API is not free and the account has no credit.`);
   if (status === 404) return new Fail(502, "bad_model", `${name} no longer offers this model. Choose another one in Settings.`);
   if (status === 413) return new Fail(502, "too_long", `This debate is too long for ${name}'s current plan.`);
+  const again = detail.match(/try again in ((?:\d+h)?(?:\d+m)?)[\d.]*s?/i)?.[1];
+  if (status === 429 && again) return new Fail(429, "limit", `${name} has used up its limit for now. It can take part again in about ${again.replace("h", " h ").replace("m", " min").trim()}.`);
   if (status === 429) return new Fail(429, "limit", `${name} has reached its usage limit. Wait a minute, then press Continue.`);
   if (status >= 500) return new Fail(502, "down", `${name} is temporarily unavailable. Press Continue to try again.`);
   return new Fail(502, "refused", `${name} refused the request (error ${status}).`);
