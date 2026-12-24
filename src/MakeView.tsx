@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { NAME } from './council';
+import { nameOf } from './council';
 import { build, fileName, fileUrl, makeDone, type Built, type MakeRun } from './make';
 
 const Viewer = lazy(() => import('./Viewer'));
@@ -58,14 +58,14 @@ export function MakeView({ run, doing, note, canContinue, onContinue }: { run: M
       {o?.shots && (
         <details className="record">
           <summary>See how it was made</summary>
-          <p className="by">{NAME[o.briefBy!]} wrote {o.shots.length > 1 ? 'these prompts, one for each shot' : 'this prompt'}.</p>
+          <p className="by">{nameOf(o.briefBy!)} wrote {o.shots.length > 1 ? 'these prompts, one for each shot' : 'this prompt'}.</p>
           <ol className="prose">{o.shots.map((x, i) => <li key={i}>{x.prompt}</li>)}</ol>
         </details>
       )}
       {run.kind === 'part' && o?.brief && (
         <details className="record">
           <summary>See how it was made</summary>
-          <p className="by">{NAME[o.briefBy!]} wrote this specification{o.author && `, and ${NAME[o.author]} modelled it${o.tries! > 1 ? ` in ${o.tries} attempts` : ''}`}.</p>
+          <p className="by">{nameOf(o.briefBy!)} wrote this specification{o.author && `, and ${nameOf(o.author)} modelled it${o.tries! > 1 ? ` in ${o.tries} attempts` : ''}`}.</p>
           {[...new Set(o.skipped?.map((x) => x.why))].map((w) => <p key={w} className="quiet">{w}</p>)}
           <pre className="spec">{o.brief}</pre>
           {o.code && <pre>{o.code}</pre>}

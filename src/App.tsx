@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { ArrowUp, Menu, Plus, Settings as Gear, Square, Trash2, X } from 'lucide-react';
 import {
-  DEFAULTS, MAKER, MEMBERS, SEATS, NAME, call, createConversation, createRun, deleteConversation, listConversations, loadRuns,
-  loadSettings, pickJudge, runCouncil, saveSettings, supabase, touch,
-  type Conversation, type Live, type Member, type Run, type Settings, type Status,
+  DEFAULTS, SEATS, CouncilError, arrived, call, connect, createConversation, createRun, deleteConversation, direct, hue, listConversations, loadRuns,
+  loadSettings, nameOf, pickJudge, refused, runCouncil, saveSettings, supabase, touch,
+  type Conversation, type Live, type Member, type Overview, type Run, type Settings,
 } from './council';
 import { Auth, NewPassword } from './Auth';
 import { RunView } from './RunView';
@@ -29,14 +29,21 @@ export function App() {
   return <Council key={session.user.id} email={session.user.email ?? ''} />;
 }
 
-const DOING = { plan: 'Assigning the work', answer: 'Writing', challenge: 'Challenging', reply: 'Replying', verdict: 'Deciding' };
+const DOING = { plan: 'Assigning the work', answer: 'Writing', work: 'Working', exchange: 'Checking', challenge: 'Challenging', reply: 'Replying', verdict: 'Deciding' };
 const KINDS: [Kind, string][] = [['answer', 'Answer'], ['image', 'Picture'], ['video', 'Video'], ['part', '3D part']];
 const ASK = { answer: 'Ask', image: 'Make picture', video: 'Make video', part: 'Make part' };
-const HINT = { answer: 'Ask the council a question', image: 'Describe the picture', video: 'Describe the video: the subject and what happens', part: 'Describe the part with its dimensions in millimetres' };
+const HINT = { answer: 'Give the team a task or a question', image: 'Describe the picture', video: 'Describe the video: the subject and what happens', part: 'Describe the part with its dimensions in millimetres' };
 const say = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.');
 
+/** A code from OpenRouter works once, so it is sent once even if this screen is drawn again. */
+let finishing: Promise<unknown> | null = null;
+const finish = () => (finishing ??= call({ action: 'finish', ...arrived }));
+
 function Council({ email }: { email: string }) {
-  const [status, setStatus] = useState<Status | null>(null);
+  const [over, setOver] = useState<Overview | null>(null);
+  const [waiting, setWaiting] = useState(false); // signed in, but not invited yet
+  const [linking, setLinking] = useState(false);
+  const [good, setGood] = useState('');
   const [settings, setSettings] = useState<Settings>(DEFAULTS);
   const [chats, setChats] = useState<Conversation[]>([]);
   const [open, setOpen] = useState<string | null>(null);
@@ -56,14 +63,24 @@ function Council({ email }: { email: string }) {
   const openRef = useRef<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
-  const checkStatus = useCallback(async () => {
-    try { setStatus(await call<Status>({ action: 'status' })); } catch (e) { setError(say(e)); }
+  const check = useCallback(async () => {
+    try { setOver(await call<Overview>({ action: 'overview' })); setWaiting(false); } catch (e) {
+      if (e instanceof CouncilError && e.code === 'not_invited') setWaiting(true); else setError(say(e));
+    }
   }, []);
+  const link = async () => {
+    setLinking(true); setError('');
+    try { await connect(); } catch (e) { setError(say(e)); setLinking(false); }
+  };
   useEffect(() => {
-    checkStatus();
+    (async () => {
+      if (refused) setError('OpenRouter was not connected. You can try again whenever you like.');
+      if (arrived) try { await finish(); setGood('Your OpenRouter account is connected. Ask your first question.'); } catch (e) { setError(say(e)); }
+      await check();
+    })();
     loadSettings().then(setSettings).catch((e) => setError(say(e)));
     listConversations().then(setChats).catch((e) => setError(say(e)));
-  }, [checkStatus]);
+  }, [check]);
 
   const show = async (id: string | null) => {
     openRef.current = id;
@@ -80,24 +97,26 @@ function Council({ email }: { email: string }) {
     saveSettings(next).catch((e) => setError(say(e)));
   };
 
-  const seated = settings.members.filter((m) => status?.[m].connected);
-  const ready = status ? MEMBERS.filter((m) => status[m].connected) : [];
+  const ready = over ? over.members.filter((m) => m.connected).map((m) => m.id) : [];
+  const seated = settings.members.filter((m) => ready.includes(m));
   const busy = live !== null;
-  // ChatGPT and Claude on their own always work as prompt writer and worker.
-  const pair = seated.length === 2 && seated.includes('chatgpt') && seated.includes('claude');
-  const mode = pair ? 'teamwork' : settings.mode;
-  const judge = status && ready.length ? pickJudge(settings.judge, seated, status) : null;
-  const blocked = !status ? ''
-    : kind !== 'answer' ? (ready.length ? '' : 'Connect an AI in Settings to start.')
-    : ready.length < 2 ? 'Connect at least two AIs in Settings to start.'
-    : seated.length < 2 ? 'Choose at least two AIs.' : '';
+  const auto = settings.auto;
+  const mode = auto ? 'auto' : settings.mode === 'debate' ? 'debate' : 'team';
+  const judge = auto ? null : pickJudge(settings.judge, seated, ready);
+  const blocked = !over ? '' : !ready.length ? 'Connect your AI account to start.' : kind === 'answer' && !auto && seated.length < 2 ? 'Choose at least two AIs.' : '';
   const about = kind === 'image' ? 'Free. Do not include confidential details: a public service draws it.'
     : kind === 'video' ? `Free and silent: ${shots === 1 ? 'one AI picture filmed from three angles. Takes about 15 seconds.' : `${shots} AI pictures. The free service draws one every 45 seconds, so allow ${shots === 2 ? 'a minute' : 'two minutes'}.`}`
     : kind === 'part' ? 'You get a 3D view and a STEP file that opens in SolidWorks.'
-    : pair ? 'ChatGPT writes the prompt and Claude does the work.'
-    : mode === 'debate' ? `Everyone answers, then they challenge each other.${judge ? ` ${NAME[judge]} writes the decision.` : ''}`
-    : seated.includes('chatgpt') && seated.includes('claude') ? 'ChatGPT writes the prompt, Claude does the work and the others check it.'
-    : 'One AI is assigned the work and the others review it.';
+    : auto ? 'The best AI for the task, or a team of two or three for harder work.'
+    : mode === 'team' ? 'They improve one shared solution together, each in its own role.'
+    : `Everyone answers, then they challenge each other.${judge ? ` ${nameOf(judge)} writes the decision.` : ''}`;
+  const work = (next: 'auto' | 'team' | 'debate') => {
+    if (next === 'auto') return change({ auto: true });
+    // Start with a sensible table when none has been chosen yet: up to three AIs from different makers.
+    const makers = new Set<string>();
+    const start = seated.length >= 2 ? settings.members : ready.filter((m) => { const k = m.split('/')[0]; return makers.size < 3 && !makers.has(k) && makers.add(k); });
+    change({ auto: false, mode: next, members: start });
+  };
 
   const go = async (run: Run) => {
     stop.current = false;
@@ -119,6 +138,7 @@ function Council({ email }: { email: string }) {
         setRuns((all) => all.map((x) => (x.id === r.id ? r : x)));
         setLive({ run: r.id, chat: r.conversation_id, state });
       });
+      setRuns((all) => all.map((x) => (x.id === last.id ? last : x)));
       const text = !last.verdict ? 'Stopped. Everything said so far is saved.' : Object.values(missing).join(' ');
       setNotes((n) => ({ ...n, [run.id]: text }));
       if (last.verdict) setTimeout(() => document.getElementById(`verdict-${run.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60);
@@ -127,14 +147,15 @@ function Council({ email }: { email: string }) {
     } finally {
       setDoing('');
       setLive(null);
+      if (over?.openrouter) check(); // shows how many free requests are left
     }
   };
 
   const send = async () => {
     const made = kind === 'answer' ? meant(question) : kind; // "make me a video of..." typed under Answer
     const q = question.trim();
-    if (!q || busy || blocked || !judge) return;
-    setError('');
+    if (!q || busy || blocked || !over) return;
+    setError(''); setGood('');
     try {
       let id = open;
       if (!id) {
@@ -146,7 +167,7 @@ function Council({ email }: { email: string }) {
         await touch(id);
         setChats((c) => [...c.filter((x) => x.id === id), ...c.filter((x) => x.id !== id)]);
       }
-      const run = await createRun({ conversation_id: id, question: q, mode, members: made === 'answer' || seated.length ? seated : ready, judge, models: settings.models, kind: made });
+      const run = await createRun({ conversation_id: id, question: q, mode, members: auto ? [] : seated.length ? seated.slice(0, SEATS) : ready.slice(0, SEATS), judge, models: settings.models, kind: made });
       setRuns((all) => [...all, run]);
       setQuestion('');
       setKind(made);
@@ -167,12 +188,22 @@ function Council({ email }: { email: string }) {
 
   const now = live?.state;
   const toggle = (m: Member) => {
-    if (!status![m].connected) return setPanel(true);
     if (!seated.includes(m) && seated.length >= SEATS) return setError(`The table has ${SEATS} seats. Take one AI out first.`);
     setError('');
-    change({ members: MEMBERS.filter((x) => (x === m ? !settings.members.includes(m) : settings.members.includes(x))) });
+    change({ members: seated.includes(m) ? settings.members.filter((x) => x !== m) : [...seated, m] });
   };
 
+  if (waiting) return (
+    <div className="door"><div className="card">
+      <h1>You need an invitation</h1>
+      <p>AI COUNCIL is open to invited people for now. Ask the person who runs it to invite this address, then check again.</p>
+      <p><b>{email}</b></p>
+      <button className="send" onClick={check}>Check again</button>
+      <div className="alt"><button onClick={() => supabase.auth.signOut()}>Sign out</button></div>
+    </div></div>
+  );
+  const quota = over?.openrouter?.quota;
+  const welcome = over && !ready.length;
   return (
     <div className="app">
       {menu && <div className="shade" onClick={() => setMenu(false)} />}
@@ -202,18 +233,34 @@ function Council({ email }: { email: string }) {
         <header className="top">
           <button className="icon only-small" onClick={() => setMenu(true)} aria-label="Open conversations"><Menu size={20} /></button>
           <h1>{chats.find((c) => c.id === open)?.title ?? 'New conversation'}</h1>
+          {quota && <span className={quota.left < 6 ? 'left low' : 'left'} title="Free OpenRouter requests left today, in your own account">{quota.left} of {quota.limit} free today</span>}
           <button className="soft" onClick={() => setPanel(true)}><Gear size={16} /> <span>Settings</span></button>
         </header>
         {error && <div className="alert" role="alert"><span>{error}</span><button className="icon" onClick={() => setError('')} aria-label="Dismiss"><X size={16} /></button></div>}
 
+        {good && <div className="alert ok" role="status"><span>{good}</span><button className="icon" onClick={() => setGood('')} aria-label="Dismiss"><X size={16} /></button></div>}
+        {over?.openrouter?.broken && <div className="alert" role="alert"><span>OpenRouter no longer accepts your connection.</span><button className="soft" onClick={link}>Connect again</button></div>}
+
         <div className="scroll">
           <div className="page">
-            {!open && (
+            {!open && (welcome ? (
               <div className="empty">
-                <h2>Put a question to the council</h2>
-                <p>The AIs debate among themselves and you get one answer. They can also make a picture, a video, or a 3D part for SolidWorks: choose below the box.</p>
+                <h2>Connect your own AI account</h2>
+                <p>You use your own free account and your own daily limit. Nobody else can use it.</p>
+                <ol className="how">
+                  <li>Press the button. OpenRouter opens: one free account with many AIs.</li>
+                  <li>Sign in or create your account there. No bank card is needed.</li>
+                  <li>Approve AI COUNCIL. You come back here and can start.</li>
+                </ol>
+                <button className="send big" disabled={linking} onClick={link}>{linking ? 'Opening OpenRouter' : 'Connect my AI'}</button>
+                <p className="fine">Free accounts get about 50 requests a day. Some free models may keep what you write, so leave out confidential details. You can disconnect at any time in Settings.</p>
               </div>
-            )}
+            ) : (
+              <div className="empty">
+                <h2>Give the team a task</h2>
+                <p>Different AIs work on one shared solution and you get one answer. They can also make a picture, a video, or a 3D part for SolidWorks: choose below the box.</p>
+              </div>
+            ))}
             {runs.map((r) => r.kind && r.kind !== 'answer' ? (
               <MakeView key={r.id} run={r as MakeRun} doing={live?.run === r.id ? doing || 'Starting' : ''} note={notes[r.id]} canContinue={!busy} onContinue={() => go(r)} />
             ) : (
@@ -226,35 +273,33 @@ function Council({ email }: { email: string }) {
 
         <footer className="desk">
           <div className="page">
-            <div className="seats" role="group" aria-label="Who takes part">
-              {MEMBERS.map((m) => {
-                const on = settings.members.includes(m) && !!status?.[m].connected;
+            {!auto && ready.length > 0 && <div className="seats" role="group" aria-label="Who takes part">
+              {ready.map((m) => {
+                const on = seated.includes(m);
                 const working = !!now?.busy.includes(m);
                 return (
-                  <button key={m} className={`seat ${m}${status && !status[m].connected ? ' none' : ''}${on ? ' on' : ''}${working ? ' working' : ''}`} aria-pressed={on}
-                    disabled={!status || busy} onClick={() => toggle(m)}>
-                    <b>{NAME[m]}</b>
-                    <small>{!status ? 'Checking' : !status[m].connected ? 'Needs a key' : working ? DOING[now!.stage] : on ? 'Taking part' : 'Sitting out'}</small>
+                  <button key={m} style={hue(m)} className={`seat${direct(m) ? ` ${m}` : ''}${on ? ' on' : ''}${working ? ' working' : ''}`} aria-pressed={on} disabled={busy} onClick={() => toggle(m)}>
+                    <b>{nameOf(m)}</b>
+                    <small>{working ? DOING[now!.stage] : on ? 'Taking part' : 'Sitting out'}</small>
                   </button>
                 );
               })}
-            </div>
+            </div>}
             <div className="ask">
               <textarea aria-label="Your question" value={question} maxLength={12000} rows={2} placeholder={HINT[kind]}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
               {busy
                 ? <button className="send stop" onClick={() => { stop.current = true; }}><Square size={14} fill="currentColor" /> Stop</button>
-                : <button className="send" onClick={send} disabled={!question.trim() || !!blocked || !judge}><ArrowUp size={17} /> {ASK[kind]}</button>}
+                : <button className="send" onClick={send} disabled={!question.trim() || !!blocked || !over}><ArrowUp size={17} /> {ASK[kind]}</button>}
             </div>
             <div className="under">
               <div className="modes" role="group" aria-label="What to make">
                 {KINDS.map(([k, label]) => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => setKind(k)}>{label}</button>)}
               </div>
-              {kind === 'answer' && !pair && (
+              {kind === 'answer' && (
                 <div className="modes" role="group" aria-label="How they work">
-                  <button aria-pressed={mode === 'debate'} disabled={busy} onClick={() => change({ mode: 'debate' })}>Debate</button>
-                  <button aria-pressed={mode === 'teamwork'} disabled={busy} onClick={() => change({ mode: 'teamwork' })}>Teamwork</button>
+                  {([['auto', 'Automatic'], ['team', 'My team'], ['debate', 'Debate']] as const).map(([k, label]) => <button key={k} aria-pressed={mode === k} disabled={busy} onClick={() => work(k)}>{label}</button>)}
                 </div>
               )}
               {(kind === 'image' || kind === 'video') && (
@@ -272,7 +317,7 @@ function Council({ email }: { email: string }) {
           </div>
         </footer>
       </main>
-      {panel && <SettingsPanel settings={settings} status={status} onChange={change} onCheck={checkStatus} onClose={() => setPanel(false)} makers={MAKER} />}
+      {panel && over && <SettingsPanel settings={settings} over={over} onChange={change} onCheck={check} onClose={() => setPanel(false)} />}
     </div>
   );
 }

@@ -1,40 +1,100 @@
 import { useState } from 'react';
 import Markdown from 'react-markdown';
 import gfm from 'remark-gfm';
-import { NAME, challengesTo, stagesOf, turnOf, type Live, type Member, type Run, type Stage } from './council';
+import { challengesTo, hue, nameOf, stagesOf, turnOf, type Choice, type Live, type Member, type Plan, type Run, type Stage } from './council';
 
-const Prose = ({ text }: { text: string }) => <div className="prose"><Markdown remarkPlugins={[gfm]}>{text}</Markdown></div>;
-const Who = ({ m }: { m: Member }) => <b className={`who ${m}`}>{NAME[m]}</b>;
-const LABEL: Record<Stage, string> = { plan: 'Assignment', answer: 'Answers', challenge: 'Challenges', reply: 'Replies', verdict: 'Decision' };
+export const Prose = ({ text }: { text: string }) => <div className="prose"><Markdown remarkPlugins={[gfm]}>{text}</Markdown></div>;
+const Who = ({ m }: { m: Member }) => <b className="who" style={hue(m)}>{nameOf(m)}</b>;
+const LABEL: Record<Stage, string> = { plan: 'Assignment', answer: 'Answers', challenge: 'Challenges', reply: 'Replies', verdict: 'Decision', work: 'Work', exchange: 'Exchange' };
 const POSITION = { held: 'stands by it', revised: 'corrects it', withdrawn: 'withdraws it' };
 const SURE = { high: 'High confidence', medium: 'Moderate confidence', low: 'Low confidence' };
 
-export function RunView({ run, live, running, note, canContinue, onContinue }: {
-  run: Run; live: Live | null; running: boolean; note?: string; canContinue: boolean; onContinue: () => void;
-}) {
+type Props = { run: Run; live: Live | null; running: boolean; note?: string; canContinue: boolean; onContinue: () => void };
+export const RunView = (p: Props) => (p.run.mode === 'auto' || p.run.mode === 'team' ? <TeamView {...p} /> : <DebateView {...p} />);
+
+/** Several AIs on one shared solution. The answer comes first; how they made it is one click away. */
+function TeamView({ run, live, running, note, canContinue, onContinue }: Props) {
+  const [copied, setCopied] = useState(false);
+  const v = run.verdict, plan = run.plan as Choice | null;
+  const team = plan ? plan.chosen : [];
+  const work = run.ac_turns.filter((t) => t.phase === 'work'), talk = run.ac_turns.filter((t) => t.phase === 'exchange');
+  const solo = !!plan && run.mode === 'auto' && team.length === 1 && !work.length;
+  const busy = (m: Member) => running && !!live?.busy.includes(m);
+  const state = (m: Member) =>
+    busy(m) ? live!.stage === 'exchange' ? 'Checking with the team' : live!.stage === 'verdict' ? 'Putting it together' : turnOf(run, team[0], 'work') ? 'Improving the solution' : 'Writing the first version'
+    : live?.failed[m] ? 'Not available' : turnOf(run, m, 'exchange') ? turnOf(run, m, 'exchange')!.content.ready ? 'Happy with the result' : 'Sent corrections' : turnOf(run, m, 'work') ? 'Done' : 'Waiting';
+  const doing = !plan ? 'Choosing the right AIs' : solo ? `${nameOf(team[0])} is answering`
+    : live?.stage === 'verdict' ? 'The coordinator is finishing the answer' : live?.stage === 'exchange' ? 'The team is checking the result together' : live?.busy[0] ? `${nameOf(live.busy[0])} is ${work.length ? 'improving the shared solution' : 'writing the first version'}` : 'The team is working';
+  const copy = () => navigator.clipboard.writeText(v!.final_answer).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800); });
+  return (
+    <article className="run">
+      <h2 className="question">{run.question}</h2>
+      {!v && running && <p className="deciding pulse" role="status">{doing}</p>}
+      {!v && !solo && team.length > 0 && (
+        <ol className="team" aria-label="The team">
+          {team.map((m) => <li key={m} style={hue(m)} className={busy(m) ? 'now' : turnOf(run, m, 'work') ? 'done' : ''}><Who m={m} /><span>{plan!.roles[m]}</span><small>{state(m)}</small></li>)}
+        </ol>
+      )}
+      {v && (
+        <section className="verdict" id={`verdict-${run.id}`}>
+          <Prose text={v.final_answer} />
+          <footer><span>{v.single || work.length < 2 ? `Answered by ${nameOf(v.single ?? work[0]?.member ?? run.judge!)}` : `Made together by ${work.map((t) => nameOf(t.member)).join(', ').replace(/, ([^,]*)$/, ' and $1')}`}</span><button className="text" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button></footer>
+        </section>
+      )}
+      {note && <p className="note" role="status">{note}</p>}
+      {!running && !v && <p className="resume">This is not finished. <button className="soft" disabled={!canContinue} onClick={onContinue}>Continue</button></p>}
+      {plan && (v || work.length > 0) && (
+        <details className="record">
+          <summary>{v?.single ? 'Why this AI' : 'See the teamwork'}</summary>
+          <p className="why">{plan.reason}{plan.tried.length > 0 && ` ${plan.tried.map(nameOf).join(' and ')} could not answer at that moment, so another AI took over.`}</p>
+          {work.map((t, i) => (
+            <section key={t.member} className="share" style={hue(t.member)}>
+              <p className="to"><Who m={t.member} /> {t.content.role}</p>
+              <Prose text={t.content.text || 'No note.'} />
+              {t.content.solution ? <details><summary>Read version {work.slice(0, i + 1).filter((x) => x.content.solution).length} of the solution</summary><Prose text={t.content.solution} /></details> : <p className="quiet">Left the solution as it was.</p>}
+            </section>
+          ))}
+          {talk.length > 0 && <h3>Then they checked it together</h3>}
+          {talk.map((t) => (
+            <section key={t.member} className="share" style={hue(t.member)}>
+              <p className="to"><Who m={t.member} /> {t.content.ready ? 'is happy with it' : 'asks for corrections'}</p>
+              <Prose text={t.content.text || 'Nothing to add.'} />
+            </section>
+          ))}
+          {v?.combined && <p className="why"><Who m={run.judge!} /> worked the last corrections into the final answer.</p>}
+          {v?.agreed && <p className="why">Everybody agreed on the last version, so it is the final answer.</p>}
+        </details>
+      )}
+    </article>
+  );
+}
+
+/** Debates, and teamwork from older conversations. */
+function DebateView({ run, live, running, note, canContinue, onContinue }: Props) {
   const [copied, setCopied] = useState(false);
   const team = run.mode === 'teamwork';
   const v = run.verdict;
   const stages = stagesOf(run);
   const at = v ? stages.length : live ? stages.indexOf(live.stage) : -1;
-  const authors = team ? (run.plan ? [run.plan.lead] : []) : run.members;
+  const plan = run.plan as Plan | null, judge = run.judge ?? '';
+  const authors = team ? (plan ? [plan.lead] : []) : run.members;
   const waiting = (m: Member, s: Stage) => running && live?.stage === s && live.busy.includes(m);
   const debated = authors.filter((m) => challengesTo(run, m).length);
   const copy = () => navigator.clipboard.writeText(v!.final_answer).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800); });
 
   const debate = (
     <>
-      {run.plan && (
+      {plan && (
         <div className="plan">
-          <p><Who m={run.plan.coordinator} /> {run.plan.instead_of ? <>took this on because <Who m={run.plan.instead_of} /> could not.</> : run.plan.lead === run.plan.coordinator ? 'took this on itself.' : <>wrote the prompt for <Who m={run.plan.lead} />.</>} {run.plan.reason}</p>
-          <details><summary>Read the prompt</summary><Prose text={run.plan.brief} /></details>
+          <p><Who m={plan.coordinator} /> {plan.instead_of ? <>took this on because <Who m={plan.instead_of} /> could not.</> : plan.lead === plan.coordinator ? 'took this on itself.' : <>wrote the prompt for <Who m={plan.lead} />.</>} {plan.reason}</p>
+          <details><summary>Read the prompt</summary><Prose text={plan.brief} /></details>
         </div>
       )}
       <div className={`answers n${authors.length}`}>
         {authors.map((m) => {
           const t = turnOf(run, m, 'answer');
           return (
-            <article key={m} className={`answer ${m}`}>
+            <article key={m} className={`answer ${m}`} style={hue(m)}>
               <header><Who m={m} />{t && <small>{t.model}</small>}</header>
               {t ? <Prose text={t.content.text!} /> : <p className="quiet">{waiting(m, 'answer') ? <span className="pulse">Writing its answer</span> : live?.failed[m] ?? 'No answer.'}</p>}
             </article>
@@ -50,15 +110,15 @@ export function RunView({ run, live, running, note, canContinue, onContinue }: {
             return (
               <section key={m} className="exchange">
                 {challengesTo(run, m).map((c) => (
-                  <div key={c.from} className={`line ${c.from}`}><p className="to"><Who m={c.from} /> to {NAME[m]}</p><Prose text={c.text} /></div>
+                  <div key={c.from} className="line" style={hue(c.from)}><p className="to"><Who m={c.from} /> to {nameOf(m)}</p><Prose text={c.text} /></div>
                 ))}
                 {r ? (
-                  <div className={`line back ${m}`}>
+                  <div className="line back" style={hue(m)}>
                     <p className="to"><Who m={m} /> {r.content.position ? POSITION[r.content.position] : 'replies'}</p>
                     <Prose text={r.content.text!} />
                     {r.content.revised_work && <details><summary>Read the corrected work</summary><Prose text={r.content.revised_work} /></details>}
                   </div>
-                ) : waiting(m, 'reply') && <div className={`line back ${m}`}><p className="to"><Who m={m} /> <span className="pulse">is replying</span></p></div>}
+                ) : waiting(m, 'reply') && <div className="line back" style={hue(m)}><p className="to"><Who m={m} /> <span className="pulse">is replying</span></p></div>}
               </section>
             );
           })}
@@ -75,7 +135,7 @@ export function RunView({ run, live, running, note, canContinue, onContinue }: {
           {stages.map((s, i) => <li key={s} className={i < at ? 'done' : i === at ? 'now' : ''} aria-current={i === at ? 'step' : undefined}>{LABEL[s]}</li>)}
         </ol>
       )}
-      {!v && running && <p className="deciding pulse" role="status">{live?.stage === 'verdict' ? `${NAME[run.judge]} is writing the answer` : team ? live?.stage === 'plan' ? `${NAME[live.busy[0] ?? run.members[0]]} is writing the prompt` : live?.stage === 'answer' && run.plan ? `${NAME[run.plan.lead]} is doing the work` : 'The others are checking it' : 'The council is debating'}</p>}
+      {!v && running && <p className="deciding pulse" role="status">{live?.stage === 'verdict' ? `${nameOf(judge)} is writing the answer` : team ? live?.stage === 'plan' ? `${nameOf(live.busy[0] ?? run.members[0])} is writing the prompt` : live?.stage === 'answer' && plan ? `${nameOf(plan.lead)} is doing the work` : 'The others are checking it' : 'The council is debating'}</p>}
       {v && (
         <section className="verdict" id={`verdict-${run.id}`}>
           <Prose text={v.final_answer} />
@@ -83,12 +143,12 @@ export function RunView({ run, live, running, note, canContinue, onContinue }: {
         </section>
       )}
       {note && <p className="note" role="status">{note}</p>}
-      {!running && v && run.plan?.instead_of === 'claude' && (
-        <p className="handoff"><a href={`https://claude.ai/new?q=${encodeURIComponent(run.plan.brief.slice(0, 6000))}`} target="_blank" rel="noreferrer">Open this prompt in your own Claude account</a> to see its answer for free.</p>
+      {!running && v && plan?.instead_of === 'claude' && (
+        <p className="handoff"><a href={`https://claude.ai/new?q=${encodeURIComponent(plan.brief.slice(0, 6000))}`} target="_blank" rel="noreferrer">Open this prompt in your own Claude account</a> to see its answer for free.</p>
       )}
       {!running && !v && <p className="resume">This {team ? 'task' : 'debate'} is not finished. <button className="soft" disabled={!canContinue} onClick={onContinue}>Continue</button></p>}
 
-      {(run.plan || run.ac_turns.length > 0) && (
+      {(plan || run.ac_turns.length > 0) && (
         <details className="record">
           <summary>See the debate</summary>
           {v && (
@@ -99,7 +159,7 @@ export function RunView({ run, live, running, note, canContinue, onContinue }: {
               {v.disagreements.length > 0 && <div><h4>Where they disagree</h4><ul>{v.disagreements.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
               {v.errors.length > 0 && <div className="wide"><h4>Errors and weaknesses found</h4><ul>{v.errors.map((a, i) => <li key={i}>{a.by && <><Who m={a.by} />: </>}{a.text}</li>)}</ul></div>}
               {v.evaluation && <div className="wide"><h4>Independent evaluation</h4><p>{v.evaluation}</p></div>}
-              <p className="wide quiet">Answer written by {NAME[run.judge]} ({v.model}){run.members.includes(run.judge) ? ', which also took part in the debate.' : ', which did not take part in the debate.'}</p>
+              <p className="wide quiet">Answer written by {nameOf(judge)} ({v.model}){run.members.includes(judge) ? ', which also took part in the debate.' : ', which did not take part in the debate.'}</p>
             </div>
           )}
           {debate}
