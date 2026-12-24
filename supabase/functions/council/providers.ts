@@ -30,7 +30,7 @@ export function explain(m: Member, status: number, detail: string): Fail {
   if (status === 401 || status === 403 || (status === 400 && /api key/i.test(detail)))
     return new Fail(502, "bad_key", `${name} rejected the API key. Check ${key} in Supabase.`);
   if (status === 402 || /credit balance|insufficient_quota|billing/i.test(detail))
-    return new Fail(502, "no_credit", `${name} needs API credit. Add credit in that provider's billing page.`);
+    return new Fail(502, "no_credit", `${name} sat this one out: its API is not free and the account has no credit.`);
   if (status === 404) return new Fail(502, "bad_model", `${name} no longer offers this model. Choose another one in Settings.`);
   if (status === 413) return new Fail(502, "too_long", `This debate is too long for ${name}'s current plan.`);
   if (status === 429) return new Fail(429, "limit", `${name} has reached its usage limit. Wait a minute, then press Continue.`);
