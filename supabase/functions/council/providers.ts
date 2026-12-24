@@ -1,6 +1,6 @@
-// The four AI providers: names, key names, models, and how each official API is called.
+// The AI providers: names, key names, models, and how each official API is called.
 
-export type Member = "chatgpt" | "claude" | "gemini" | "groq";
+export type Member = "chatgpt" | "claude" | "gemini" | "groq" | "qwen" | "deepseek" | "glm" | "kimi" | "minimax";
 export type Json = Record<string, any>;
 
 export const AI: Record<Member, { name: string; key: string; model: string; budget: number }> = {
@@ -9,6 +9,12 @@ export const AI: Record<Member, { name: string; key: string; model: string; budg
   claude: { name: "Claude", key: "ANTHROPIC_API_KEY", model: "claude-haiku-5-5", budget: 90000 },
   gemini: { name: "Gemini", key: "GEMINI_API_KEY", model: "gemini-3.5-flash-lite", budget: 90000 },
   groq: { name: "Groq", key: "GROQ_API_KEY", model: "openai/gpt-oss-120b", budget: 12000 },
+  qwen: { name: "Qwen", key: "GROQ_API_KEY", model: "qwen/qwen3.8-27b", budget: 12000 }, // Alibaba's model, served free by Groq
+  // Four Chinese models that NVIDIA serves free with one key.
+  deepseek: { name: "DeepSeek", key: "NVIDIA_API_KEY", model: "deepseek-ai/deepseek-v4.1-flash", budget: 60000 },
+  glm: { name: "GLM", key: "NVIDIA_API_KEY", model: "z-ai/glm-5.3-flash", budget: 60000 },
+  kimi: { name: "Kimi", key: "NVIDIA_API_KEY", model: "moonshotai/kimi-k3.1-pro", budget: 60000 },
+  minimax: { name: "MiniMax", key: "NVIDIA_API_KEY", model: "minimaxai/minimax-m3.1-flash", budget: 60000 },
 };
 const SPARE = "gemini-3.1-flash-lite";
 export const ALL = Object.keys(AI) as Member[];
@@ -24,10 +30,14 @@ export class Fail extends Error {
     this.code = code;
   }
 }
-// ---------- the four providers ----------
+const HOST: Record<string, string> = {
+  OPENAI_API_KEY: "https://api.openai.com/v1", GROQ_API_KEY: "https://api.groq.com/openai/v1", NVIDIA_API_KEY: "https://integrate.api.nvidia.com/v1",
+};
+// ---------- calling them ----------
 
 export function explain(m: Member, status: number, detail: string): Fail {
   const { name, key } = AI[m];
+  if (status === 403 && key === "NVIDIA_API_KEY") return new Fail(502, "not_active", `NVIDIA has not opened ${name} for your key yet. Open the model's page on build.nvidia.com and press Try API once.`);
   if (status === 401 || status === 403 || (status === 400 && /api key/i.test(detail)))
     return new Fail(502, "bad_key", `${name} rejected the API key. Check ${key} in Supabase.`);
   if (status === 402 || /credit balance|insufficient_quota|billing/i.test(detail))
@@ -66,14 +76,16 @@ export async function ask(m: Member, model: string, system: string, user: string
     headers = { "x-api-key": key, "anthropic-version": "2023-06-01" };
     body = { model, max_tokens: 6000, system, messages: [{ role: "user", content: user }] };
   } else {
-    url = m === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
+    const free = AI[m].key;
+    url = `${HOST[free]}/chat/completions`;
     headers = { Authorization: `Bearer ${key}` };
     body = {
       model,
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
-      ...(json ? { response_format: { type: "json_object" } } : {}),
-      ...(m === "groq" ? { max_completion_tokens: 3000 } : {}),
-      ...(m === "groq" && model.includes("gpt-oss") ? { reasoning_effort: "medium" } : {}),
+      ...(json && free !== "NVIDIA_API_KEY" ? { response_format: { type: "json_object" } } : {}),
+      ...(free === "GROQ_API_KEY" ? { max_completion_tokens: 3000 } : free === "NVIDIA_API_KEY" ? { max_tokens: 6000 } : {}),
+      ...(free === "GROQ_API_KEY" && model.startsWith("qwen/") ? { reasoning_effort: "low", reasoning_format: "hidden" } : {}),
+      ...(free === "GROQ_API_KEY" && model.includes("gpt-oss") ? { reasoning_effort: "medium" } : {}),
     };
   }
 
@@ -120,7 +132,7 @@ export async function ask(m: Member, model: string, system: string, user: string
     const join = (v: any) => (Array.isArray(v) ? v.filter((x) => !x?.thought && typeof x?.text === "string").map((x) => x.text).join("") : "");
     const out = m === "gemini" ? join(data?.candidates?.[0]?.content?.parts)
       : m === "claude" ? join(data?.content)
-      : data?.choices?.[0]?.message?.content;
+      : data?.choices?.[0]?.message?.content?.replace(/^[\s\S]*<\/think>/, "");
     if (attempt === 1 && body.reasoning_effort === "medium" && !String(out ?? "").trim()) { // all the room went into thinking
       body.reasoning_effort = "low";
       continue;
@@ -138,7 +150,7 @@ export async function listModels(m: Member): Promise<string[]> {
   const [url, headers]: [string, Record<string, string>] = m === "gemini"
     ? ["https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { "x-goog-api-key": key }]
     : m === "claude" ? ["https://api.anthropic.com/v1/models?limit=100", { "x-api-key": key, "anthropic-version": "2023-06-01" }]
-    : [m === "groq" ? "https://api.groq.com/openai/v1/models" : "https://api.openai.com/v1/models", { Authorization: `Bearer ${key}` }];
+    : [`${HOST[AI[m].key]}/models`, { Authorization: `Bearer ${key}` }];
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(15000) }).catch(() => null);
   const data: any = await res?.json().catch(() => null);
   if (!res) throw new Fail(504, "slow", `${AI[m].name} did not respond.`);
@@ -147,5 +159,6 @@ export async function listModels(m: Member): Promise<string[]> {
     ? (data?.models ?? []).filter((x: any) => x.supportedGenerationMethods?.includes("generateContent")).map((x: any) => String(x.name).replace("models/", ""))
     : (data?.data ?? []).map((x: any) => String(x.id));
   const notChat = /embed|whisper|tts|audio|image|vision-|dall|moderation|guard|realtime|live|transcri|sora|video|search|codex|instruct|robotics|computer|safeguard|orpheus|lyria|banana|omni|antigravity/i;
-  return ids.filter((x) => !notChat.test(x) && (m !== "chatgpt" || /^(gpt|o\d|chatgpt)/.test(x))).sort().reverse();
+  const maker = /^(qwen|deepseek|glm|kimi|minimax)$/.test(m) ? AI[m].model.split("/")[0] + "/" : ""; // these share a key, so each shows only its own models
+  return ids.filter((x) => !notChat.test(x) && x.startsWith(maker) && (m !== "chatgpt" || /^(gpt|o\d|chatgpt)/.test(x))).sort().reverse();
 }
