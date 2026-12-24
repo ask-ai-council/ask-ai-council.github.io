@@ -1,5 +1,6 @@
 // Decides which AIs are worth asking. It reads the task itself, so routing costs no AI call.
 
+import { SERVICES } from "./services.ts";
 import { benchmarks, info, reachable, slug, type Health, type Member, type Who } from "./providers.ts";
 
 type Task = "code" | "website" | "math" | "engineering" | "reasoning" | "research" | "analysis" | "translation" | "writing" | "health" | "legal" | "general";
@@ -31,10 +32,11 @@ const SKILL: Record<Task, string[]> = {
 };
 // Used only where no benchmark is published. These are estimates on the same scale, not measurements.
 const ESTIMATE: [RegExp, number][] = [
-  [/kimi-k3|claude|gpt-6/, 36], [/glm-5\.3|deepseek-v4\.1/, 32], [/gemini-3\.5|qwen3\.8|minimax-m3/, 27], [/intellect-4|particle-1/, 26], [/nemotron-3-ultra/, 21], [/gemma-4-31b/, 19],
-  [/gpt-oss-120b|flint/, 17], [/gemma-4/, 16], [/nemotron-3\.5-super/, 14], [/lightning|nano/, 9], [/\b\d(\.\d)?b\b/, 5],
+  [/claude-(opus|fable|mythos)|gpt-6(\.\d)?-(sol|astra|terra)|gemini-4-(carbon|neon|argon)/, 44], [/claude-sonnet|kimi-k3|gemini-(4|3\.[78])|grok-4/, 38], [/claude-haiku|gpt-6|gpt-5\.4(?!-nano)/, 34], [/glm-5|deepseek-v4/, 32], [/qwen3\.5-397b|mistral-(large|medium)/, 28],
+  [/gemini-3|qwen3\.8|qwen3-max|minimax-m3|kimi/, 27], [/intellect-4|particle-1/, 26], [/deepseek|sonar/, 24], [/nemotron-3-ultra|command-a/, 21], [/gemma-4-31b|qwen3\.6|solar|kilo-auto/, 19], [/glm-4/, 18],
+  [/gpt-oss-120b|flint|llama-4/, 17], [/gemma-4|minimax/, 16], [/nemotron-3\.5-super|llama-3[._]3-70b|mistral-small|devstral/, 14], [/gpt-oss-20b/, 11], [/lightning|nano/, 9], [/\b\d(\.\d)?b\b/, 4],
 ];
-const LANGUAGES = /gemini|gemma|qwen|gpt|claude|glm/; // strong in many languages: matters for writing and translation
+const LANGUAGES = /gemini|gemma|qwen|gpt|claude|glm|mistral|deepseek/; // strong in many languages: matters for writing and translation
 const CODERS = /particle|flint|intellect|glm|kimi/;
 
 export function understand(q: string): { task: Task; count: number } {
@@ -73,12 +75,12 @@ export function roles(task: Task, members: Member[]): Record<Member, string> {
   const taken = new Map<number, Member>();
   const roomy = (m: Member) => info(m).service !== "groq"; // Groq's free plan is too small to open a large piece of work
   const rest = free.filter((m) => { // first, everyone who clearly suits a role
-    const at = slots.findIndex(([, suits], i) => !taken.has(i) && suits.test(info(m).model) && (i > 0 || roomy(m)));
+    const at = slots.findIndex(([, suits], i) => !taken.has(i) && suits.test(info(m).model.toLowerCase()) && (i > 0 || roomy(m)));
     if (at >= 0) taken.set(at, m);
     return at < 0;
   });
   if (!taken.has(0)) { // someone must open the work
-    const lead = rest.find(roomy) ?? free.find(roomy) ?? free[0];
+    const lead = free.find(roomy) ?? free[0]; // the best one, when nobody is known for it
     if (rest.includes(lead)) rest.splice(rest.indexOf(lead), 1);
     for (const [i, m] of taken) if (m === lead) taken.delete(i);
     taken.set(0, lead);
@@ -89,14 +91,15 @@ export function roles(task: Task, members: Member[]): Record<Member, string> {
 export function assemble(q: string, members: Member[]): Choice {
   const { task } = understand(q);
   const given = roles(task, members);
-  return { auto: false, task, reason: `This is ${LABEL[task]}.`, chosen: Object.keys(given), tried: [], count: members.length, roles: given };
+  return { auto: false, task, reason: `This is ${LABEL[task]}.`, chosen: Object.keys(given), tried: [], count: Math.max(1, members.length), roles: given };
 }
 
 export async function rank(who: Who, task: Task): Promise<Member[]> {
   const scores = await benchmarks();
   const now = Date.now();
   const score = (m: Member) => {
-    const model = info(m).model, known = scores[slug(model)] ?? {};
+    const { model: raw, service } = info(m), model = raw.toLowerCase();
+    const known = scores[slug(model)] ?? scores[slug(model).replace(/-(\d{8}|\d{6}|\d{4})$/, "")] ?? {};
     let v = SKILL[task].map((k) => known[k]).find((x) => typeof x === "number") as number | undefined;
     v ??= ESTIMATE.find(([r]) => r.test(model))?.[1] ?? 12;
     if (["writing", "translation", "general"].includes(task) && LANGUAGES.test(model)) v += 6;
@@ -104,9 +107,14 @@ export async function rank(who: Who, task: Task): Promise<Member[]> {
     const h: Health | undefined = who.health.find((x) => x.member === m);
     if (h?.ms) v -= Math.min(12, Math.max(0, (h.ms - 8000) / 4000)); // slow answers cost points
     if (h?.fails) v -= 8 * h.fails;
+    const tries = (h?.good ?? 0) + (h?.bad ?? 0);
+    if (tries > 1) v -= 16 * (h!.bad ?? 0) / tries; // often busy or silent, for anyone, in the last two days
+    if (service === "ovh") v += 2; // steady, and it does not keep what people write
     return v;
   };
-  const free = (m: Member) => !who.health.some((h) => h.member === m && h.retry_at && Date.parse(h.retry_at) > now);
+  // A provider whose quota is used up is left out as a whole until it is renewed.
+  const free = (m: Member) => !who.health.some((h) => (h.member === m || h.member === `${info(m).service}:*`) && h.retry_at && Date.parse(h.retry_at) > now)
+    && (who.spend || SERVICES[info(m).service].cost === "free");
   return (await reachable(who)).filter(free).map((m) => [m, score(m)] as const).sort((a, b) => b[1] - a[1]).map(([m]) => m);
 }
 
@@ -134,6 +142,6 @@ export async function choose(who: Who, q: string, before: Choice | null, failed:
     given = Object.fromEntries([...line, ...fresh.map((m) => [m, EXTRA[0]] as const)]);
   }
   const order = Object.keys(given);
-  const reason = `This is ${LABEL[task]}. ${order.length > 1 ? `${order.map((m) => info(m).name).join(", ").replace(/, ([^,]*)$/, " and $1")} suit it best among your connected AIs, so they work on it together.` : order[0] ? `${info(order[0]).name} suits it best among your connected AIs, and one AI is enough.` : ""}`;
-  return { plan: { auto: true, task, reason, chosen: order, tried, count, roles: given }, judge: ranked.find((m) => order.includes(m)) ?? order[0] ?? null };
+  const reason = `This is ${LABEL[task]}. ${order.length > 1 ? `${order.map((m) => info(m).name).join(", ").replace(/, ([^,]*)$/, " and $1")} suit it best among your AIs, so they work on it together.` : order[0] ? `${info(order[0]).name} suits it best among your AIs, and one AI is enough.` : ""}`;
+  return { plan: { auto: before?.auto ?? true, task, reason, chosen: order, tried, count, roles: given }, judge: ranked.find((m) => order.includes(m)) ?? order[0] ?? null };
 }

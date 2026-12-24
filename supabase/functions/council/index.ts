@@ -1,10 +1,11 @@
 // AI COUNCIL server. Uses each person's own AI accounts, talks to the providers, and saves every step.
 // The browser asks for one step at a time, so a debate survives a closed tab and can be resumed.
 
-import { AI, ALL, ask, ENV, Fail, info, isMember, keyOf, listModels, modelOf, quota, reachable, tag, type Json, type Member, type Who } from "./providers.ts";
-import { finish, server, start } from "./account.ts";
+import { AI, ALL, Ask, ask, discover, ENV, Fail, info, isMember, keyOf, listModels, modelOf, quota, reachable, tag, type Json, type Member, type Who } from "./providers.ts";
+import { SERVICES } from "./services.ts";
+import { addKey, card, finish, renew, server, start } from "./account.ts";
 import { exchangeStep, finalStep, workStep } from "./team.ts";
-import { assemble, choose, type Choice } from "./router.ts";
+import { assemble, choose, rank, type Choice } from "./router.ts";
 import { makePart, makePictures } from "./make.ts";
 
 export type Run = {
@@ -74,7 +75,7 @@ async function askJson(who: Who, m: Member, model: string, system: string, user:
     raw = await ask(who, m, model, system, i ? `${user}\n\nReturn one valid JSON object and nothing else.` : user, true);
     const data = parse(raw);
     if (data && ok(data)) return { data, raw };
-    if (["groq", "openrouter"].includes(info(m).service)) break; // save the small free quota
+    if (["groq", "openrouter"].includes(info(m).service) || SERVICES[info(m).service].how === "browser") break; // save the small free quota
   }
   return { data: null, raw };
 }
@@ -260,27 +261,59 @@ Participant ids: ${JSON.stringify(run.members.map(tag))}. Leave a list empty whe
 
 async function routeStep(who: Who, db: Db, run: Run, gone: unknown) {
   if (!["auto", "team"].includes(run.mode) || run.verdict) throw new Fail(400, "bad_request", "This run needs no team.");
-  if (run.mode === "team") { // chosen by hand: only the roles are decided here
+  const lost = Array.isArray(gone) && gone.length > 0 && !!run.plan;
+  if (run.mode === "team" && !lost) { // chosen by hand: only the roles are decided here
     if (run.plan) return { plan: run.plan, judge: run.judge, members: run.members };
     const members = run.members.filter((m) => isMember(m) && keyOf(who, m));
-    if (!members.length) throw new Fail(503, "not_connected", "Connect your AI account first, in Settings.");
+    if (!members.length) throw new Fail(503, "not_connected", "Connect an AI first, under AI accounts.");
     const plan = assemble(run.question, members);
     await db(`/rest/v1/ac_runs?id=eq.${run.id}`, "PATCH", { plan });
     return { plan, judge: run.judge, members: run.members };
   }
   const failed = Array.isArray(gone) ? gone.filter(isMember).slice(0, 12) : [];
-  const before = run.plan?.auto ? run.plan as Choice : null;
+  const before = run.plan?.roles ? run.plan as Choice : null;
   if (before && !failed.length) return { plan: before, judge: run.judge, members: run.members };
   const q = await quota(who);
   who.left = q && q !== "broken" ? q.left : null;
   const { plan, judge } = await choose(who, run.question, before, failed);
   if (!judge) {
-    if (who.left === 0) throw new Fail(429, "quota", "You have used all your free OpenRouter requests for today. They come back tomorrow.");
-    if (!(await reachable(who)).length) throw new Fail(503, "not_connected", "Connect your AI account first, in Settings.");
-    throw new Fail(502, "none", "None of your AIs can answer at this moment. Wait a few minutes, then press Continue.");
+    const all = await reachable(who);
+    if (!all.length && who.left === 0) throw new Fail(429, "quota", "You have used all your free OpenRouter requests for today. They come back tomorrow.");
+    if (!all.length) throw new Fail(503, "not_connected", "Connect an AI first, under AI accounts.");
+    if (!who.spend && all.every((m) => SERVICES[info(m).service].cost === "paid")) throw new Fail(402, "paid_only", "The AIs you connected use your own paid credit. To let Automatic use them, turn on \"Use my paid credit\" under AI accounts.");
+    throw new Fail(502, "none", "None of your AIs can answer at this moment. Wait a few minutes, or connect another provider under AI accounts.");
   }
   await db(`/rest/v1/ac_runs?id=eq.${run.id}`, "PATCH", { plan, members: plan.chosen, judge });
   return { plan, judge, members: plan.chosen };
+}
+
+// ---------- the dashboard ----------
+
+async function overview(who: Who) {
+  const q = await quota(who);
+  const usable = await reachable({ ...who, left: null });
+  const ids = who.admin ? [...new Set([...ALL, ...usable])] : usable;
+  // Three good AIs from different makers, for someone who opens "My team" the first time.
+  const makers = new Set<string>();
+  const suggested = (await rank(who, "reasoning")).filter((m) => makers.size < 3 && !makers.has(info(m).maker) && !!makers.add(info(m).maker));
+  const now = Date.now();
+  const services = Object.keys(SERVICES).map((id) => {
+    const link = who.links.find((l) => l.service === id), mine = usable.filter((m) => info(m).service === id);
+    const lines = who.health.filter((h) => isMember(h.member) && info(h.member).service === id);
+    const rest = who.health.find((h) => h.member === `${id}:*` && h.retry_at && Date.parse(h.retry_at) > now);
+    const problem = id === "openrouter" && q === "broken" ? "bad_key" : link?.problem ?? null;
+    return {
+      id, state: problem ? "problem" : !mine.length && !link ? "off" : rest ? "resting" : "ready",
+      own: !!link, how: link?.how ?? null, models: mine.length, problem, why: rest?.code ?? null, until: rest?.retry_at ?? null,
+      today: lines.reduce((n, h) => n + (h.today ?? 0), 0), checked_at: link?.checked_at ?? null,
+      quota: id === "openrouter" && q && q !== "broken" ? q : null, remaining: lines.find((h) => h.remaining != null)?.remaining ?? null,
+    };
+  });
+  return {
+    admin: who.admin, services, suggested,
+    openrouter: who.keys.openrouter ? { broken: q === "broken", quota: q === "broken" ? null : q } : null,
+    members: ids.map((id) => ({ id, name: info(id).name, service: info(id).service, model: info(id).model, connected: usable.includes(id), ...(who.admin && ENV[info(id).service] ? { secret: ENV[info(id).service] } : {}) })),
+  };
 }
 
 // ---------- requests ----------
@@ -297,30 +330,32 @@ async function handle(req: Request): Promise<unknown> {
   if (me.allowed !== true) throw new Fail(403, "not_invited", "This account has not been invited yet.");
 
   const body: Json = await req.json().catch(() => ({}));
-  if (body.action === "connect") return { url: await start(me.id, body.back) };
-  if (body.action === "finish") return finish(me.id, body.state, body.code);
+  if (body.action === "connect") return { url: await start(me.id, body.service ?? "openrouter", body.back) };
+  if (body.action === "finish") return finish(me.id, body);
+  if (body.action === "key") return addKey(me.id, body);
   if (body.action === "disconnect") {
-    if (body.service !== "openrouter") throw new Fail(400, "bad_request", "Unknown service.");
+    if (typeof body.service !== "string" || !Object.hasOwn(SERVICES, body.service)) throw new Fail(400, "bad_request", "Unknown service.");
     await server("rpc/ac_disconnect", "POST", { p_user: me.id, p_service: body.service });
     return { ok: true };
   }
 
   const own = await server("rpc/ac_context", "POST", { p_user: me.id });
   const who: Who = {
-    id: me.id, admin: me.admin === true, keys: own.keys, health: own.health,
+    id: me.id, admin: me.admin === true, keys: own.keys, health: own.health, links: own.links, spend: own.spend === true,
+    local: Array.isArray(body.local) ? Object.keys(SERVICES).filter((s) => SERVICES[s].how === "browser" && body.local.includes(s)) : [],
+    given: Array.isArray(body.given) ? body.given.filter((x: Json) => isMember(x?.member)).slice(0, 12) : [],
     log: (line) => server("ac_usage", "POST", { user_id: me.id, ...line }).then(() => {}, () => console.error("council: usage was not saved")),
   };
-  if (body.action === "overview") {
-    const q = await quota(who);
-    who.left = q && q !== "broken" ? q.left : null;
-    const usable = await reachable({ ...who, left: null });
-    const ids = who.admin ? [...new Set([...ALL, ...usable])] : usable;
-    return {
-      admin: who.admin,
-      openrouter: who.keys.openrouter ? { broken: q === "broken", quota: q === "broken" ? null : q } : null,
-      members: ids.map((id) => ({ id, name: info(id).name, service: info(id).service, model: info(id).model, connected: usable.includes(id), ...(who.admin ? { secret: ENV[info(id).service] } : {}) })),
-    };
+  await renew(who);
+  if (body.action === "check") { // asks the provider again which models this connection opens
+    const link = who.links.find((l) => l.service === body.service);
+    if (!link || !who.keys[link.service]) throw new Fail(400, "bad_request", "This provider is not connected.");
+    let problem: string | null = null, models = link.models;
+    try { if (link.service !== "openrouter") models = await discover(who, link.service); } catch (e) { if (!(e instanceof Fail)) throw e; problem = e.message; }
+    await server(`ac_connections?user_id=eq.${me.id}&service=eq.${link.service}`, "PATCH", { models, problem, checked_at: new Date().toISOString() });
+    return { ok: !problem, problem, models: models.length };
   }
+  if (body.action === "overview") return overview(who);
   // The previous version of the website asks this way.
   if (body.action === "status")
     return Object.fromEntries(ALL.map((m) => [m, { connected: !!keyOf(who, m), model: AI[m].model, secret: ENV[AI[m].service] }]));
@@ -364,10 +399,12 @@ async function handle(req: Request): Promise<unknown> {
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method === "GET" && new URL(req.url).pathname.endsWith("/.well-known/oauth-cimd")) return reply(card());
   if (req.method !== "POST") return reply({ error: { code: "bad_request", message: "Use POST." } }, 405);
   try {
     return reply(await handle(req));
   } catch (e) {
+    if (e instanceof Ask) return reply({ ask: { member: e.member, url: e.url, body: e.body } });
     if (e instanceof Fail) return reply({ error: { code: e.code, message: e.message } }, e.status);
     console.error("council: unexpected", e instanceof Error ? e.name : "error");
     return reply({ error: { code: "unknown", message: "Something went wrong on the server. Try again." } }, 500);
