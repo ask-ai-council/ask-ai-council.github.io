@@ -110,7 +110,6 @@ export async function rank(who: Who, task: Task): Promise<Member[]> {
     if (h?.ok_at && !h.code) v += 4; // answered this person's last question
     const tries = (h?.good ?? 0) + (h?.bad ?? 0);
     if (tries > 1) v -= 16 * (h!.bad ?? 0) / tries; // often busy or silent, for anyone, in the last two days
-    if (service === "ovh") v += 2; // steady, and it does not keep what people write
     return v;
   };
   // A provider whose quota is used up is left out as a whole until it is renewed.

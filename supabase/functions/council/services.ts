@@ -11,6 +11,7 @@ export type Service = {
   about: string; // what the person gets
   page?: string; // where the key is made, or the account is managed
   prefix?: RegExp; // what a key looks like, to catch a wrong paste early
+  rare?: true; // so few questions that a test would use them up
   max?: number; // some providers stop after a few hundred words unless told otherwise
   budget?: number; // characters of other people's text sent in one request
   only?: RegExp; // the models that are free, when the rest are not
@@ -20,7 +21,7 @@ export type Service = {
 
 export const SERVICES: Record<string, Service> = {
   // ---------- nothing to set up: the visitor's own connection has its own limit ----------
-  ovh: { name: "OVHcloud", how: "browser", cost: "free", base: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", max: 8000, about: "Open models hosted in Europe. A small free allowance for each internet connection.", page: "https://endpoints.ai.cloud.ovh.net/" },
+  ovh: { name: "OVHcloud", how: "browser", cost: "free", base: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", max: 8000, about: "Open models hosted in Europe. Only about one question a week for each AI, so they are kept in reserve.", rare: true, page: "https://endpoints.ai.cloud.ovh.net/" },
   kilo: { name: "Kilo Gateway", how: "browser", cost: "free", base: "https://api.kilo.ai/api/gateway", max: 8000, about: "Free models, about 200 requests an hour. They may learn from what you write.", page: "https://kilo.ai/docs/gateway" },
   blockrun: { name: "BlockRun", how: "open", cost: "free", base: "https://blockrun.ai/api/v1", max: 8000, about: "Free models, 100 requests an hour shared by all visitors. They may learn from what you write.", page: "https://blockrun.ai/free" },
   // ---------- official sign-in ----------

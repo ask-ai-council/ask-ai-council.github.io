@@ -17,14 +17,14 @@ export async function server(path: string, method: string, body?: unknown): Prom
 
 const url64 = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const random = () => url64(crypto.getRandomValues(new Uint8Array(32)));
-const SITES = [/^https:\/\/ahmedchaaibia405-sudo\.github\.io\/ai-council-2\/$/, /^http:\/\/localhost:\d+\/$/];
+const SITES = [/^https:\/\/ask-ai-council\.github\.io\/$/, /^https:\/\/ahmedchaaibia405-sudo\.github\.io\/ai-council-2\/$/, /^http:\/\/localhost:\d+\/$/];
 
 const FORM = { "Content-Type": "application/x-www-form-urlencoded" }, JSONS = { "Content-Type": "application/json" };
 
 /** Public description of this website, for providers that read it instead of asking the owner to register. */
 export const cardUrl = () => `${Deno.env.get("SUPABASE_URL")}/functions/v1/council/.well-known/oauth-cimd`;
-const SITE = "https://ahmedchaaibia405-sudo.github.io/ai-council-2/";
-export const card = () => ({ client_id: cardUrl(), client_name: "AI COUNCIL", client_uri: SITE, redirect_uris: [SITE], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" });
+const SITE = "https://ask-ai-council.github.io/", OLD_SITE = "https://ahmedchaaibia405-sudo.github.io/ai-council-2/"; // the first address keeps working
+export const card = () => ({ client_id: cardUrl(), client_name: "AI COUNCIL", client_uri: SITE, redirect_uris: [SITE, OLD_SITE], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" });
 
 /** Each provider's official sign-in (OAuth with PKCE). None of them shows us a password. */
 type SignIn = { open: (x: { back: string; challenge: string; state: string }) => string; swap: (x: { back: string; code: string; verifier: string }) => [url: string, headers: Record<string, string>, body: BodyInit]; iss?: string };

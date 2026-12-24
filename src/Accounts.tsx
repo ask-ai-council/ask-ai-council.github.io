@@ -24,14 +24,14 @@ function Row({ id, s, st, ais, testing, onTest, onChange }: { id: string; s: Ser
   const on = id === 'puter' ? puterOn() : st.own;
   const always = (s.how === 'browser' || s.how === 'open') && id !== 'puter';
   const lent = !on && !always && st.state !== 'off'; // the administrator's own key, set in Supabase
-  const status = st.state === 'problem' ? (st.problem === 'expired' ? 'Connect again' : 'Problem') : st.state === 'resting' ? `${WHY[st.why ?? ''] ?? 'Resting'}, until ${when(st.until!)}` : st.state === 'ready' ? 'Working' : st.state === 'untested' ? (testing ? 'Testing' : 'Not tested') : st.state === 'failed' ? WHY[st.why ?? ''] ?? 'Not working' : always ? 'Not available now' : 'Not connected';
+  const status = st.state === 'problem' ? (st.problem === 'expired' ? 'Connect again' : 'Problem') : st.state === 'resting' ? `${WHY[st.why ?? ''] ?? 'Resting'}, until ${when(st.until!)}` : st.state === 'ready' ? 'Working' : st.state === 'untested' ? (testing ? 'Testing' : s.rare ? 'In reserve' : 'Not tested') : st.state === 'failed' ? WHY[st.why ?? ''] ?? 'Not working' : always ? 'Not available now' : 'Not connected';
   const facts = [st.models && `${st.works} of ${st.models} AI${st.models > 1 ? 's' : ''} working`, st.quota ? `${st.quota.left} of ${st.quota.limit} left today` : st.remaining != null && `${st.remaining} left`, st.today > 0 && `used ${st.today} time${st.today > 1 ? 's' : ''} today`].filter(Boolean).join(', ');
   return (
     <li className={`service ${st.state}`}>
       <div className="what"><b>{s.name}</b><p>{s.about}</p>{facts && <p className="facts-line">{facts}</p>}</div>
       <span className="state">{status}</span>
       <div className="do">
-        {st.state !== 'off' && ais.length > 0 && <button className="text" disabled={testing || !!busy} onClick={() => onTest(ais.map((m) => m.id))}>{testing ? 'Testing' : 'Test'}</button>}
+        {st.state !== 'off' && !s.rare && ais.length > 0 && <button className="text" disabled={testing || !!busy} onClick={() => onTest(ais.map((m) => m.id))}>{testing ? 'Testing' : 'Test'}</button>}
         {always || lent ? null : on ? <>
           {id !== 'puter' && <button className="text" disabled={!!busy} onClick={() => run('check', async () => { const r = await call<{ problem: string | null }>({ action: 'check', service: id }); if (r.problem) { await onChange(); throw new Error(r.problem); } })}>{busy === 'check' ? 'Checking' : 'Update list'}</button>}
           {st.problem && s.how === 'signin' && <button className="soft" disabled={!!busy} onClick={() => run('go', () => connect(id))}>Connect again</button>}
@@ -78,10 +78,10 @@ export function Accounts({ over, settings, onSettings, onCheck, onClose }: { ove
     await onCheck();
     setTesting(null);
   };
-  const free = (m: AI) => SERVICES[m.service].cost === 'free';
+  const free = (m: AI) => SERVICES[m.service].cost === 'free' && !SERVICES[m.service].rare;
   useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
   // A provider is never called working because of a guess: its AIs are asked, two at a time, until one answers.
-  const next = over.services.filter((x) => x.state === 'untested' && SERVICES[x.id].cost === 'free').flatMap((x) => mine.filter((m) => m.service === x.id && m.state === 'untested').slice(0, 2).map((m) => m.id));
+  const next = over.services.filter((x) => x.state === 'untested' && SERVICES[x.id].cost === 'free' && !SERVICES[x.id].rare).flatMap((x) => mine.filter((m) => m.service === x.id && m.state === 'untested').slice(0, 2).map((m) => m.id));
   const tried = useRef(new Set<Member>());
   useEffect(() => {
     const now = next.filter((m) => !tried.current.has(m)); // each once, so a server problem cannot start a circle
