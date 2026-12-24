@@ -9,7 +9,7 @@ export type Health = { member: string; retry_at: string | null; code?: string | 
 export type Info = { name: string; maker: string; service: string; model: string; budget: number };
 export type Link = { service: string; how: string; models: Found[]; checked_at: string | null; expires_at: string | null; problem: string | null };
 /** A reply that the visitor's own browser fetched, for services that count requests per visitor. */
-export type Given = { member: Member; text?: string; tokens?: number; ms?: number; cut?: boolean; status?: number; detail?: string };
+export type Given = { member: Member; text?: string; tokens?: number; ms?: number; cut?: boolean; status?: number; detail?: string; wait?: number };
 /** The person who is asking. Keys belong to this one person and are passed along, never kept between requests. */
 export type Who = {
   id: string; admin: boolean; keys: Record<string, string>; health: Health[]; links: Link[];
@@ -153,13 +153,15 @@ export async function quota(who: Who): Promise<{ left: number; limit: number } |
 
 const HOUR = 3600;
 const untilMidnight = () => Math.ceil((86400000 - (Date.now() % 86400000)) / 1000);
-export function explain(who: Who, m: Member, status: number, detail: string): Fail {
+export function explain(who: Who, m: Member, status: number, detail: string, pause = 0): Fail {
   const { name, service } = info(m);
   const own = !!who.keys[service], at = SERVICES[service].name;
   if (SERVICES[service].how === "browser") {
     if (/insufficient|usage.?limit|quota|funding|credit/i.test(detail) && service === "puter") return new Fail(429, "quota", "You have used the free allowance of your Puter account for now.", 6 * HOUR);
     if (status === 401 && service === "puter") return new Fail(502, "bad_key", "Puter asks you to sign in again. Open AI accounts and connect it.", HOUR);
-    if (status === 429) return new Fail(429, "busy", `${name} is busy. Wait a minute, then press Continue.`, 60);
+    // The provider says how long to wait. An internet address can change, so never rest longer than a day.
+    if (status === 429 && pause > 300) return new Fail(429, "limit", `${name} has no free requests left at ${at} for your internet connection right now.`, Math.min(24 * HOUR, Math.ceil(pause)));
+    if (status === 429) return new Fail(429, "busy", `${name} is busy. Wait a minute, then press Continue.`, Math.max(60, Math.ceil(pause)));
     if (status === 504) return new Fail(504, "slow", `${name} took too long to respond.`, 600);
     return new Fail(502, "down", `${name} is not available at ${at} right now.`, 900);
   }
@@ -218,7 +220,7 @@ async function send(who: Who, m: Member, model: string, system: string, user: st
   const local = SERVICES[service].how === "browser";
   if (local) {
     const got = who.given.find((x) => x.member === m);
-    if (got && typeof got.text !== "string") throw explain(who, m, Number(got.status) || 502, String(got.detail ?? "").slice(0, 2000));
+    if (got && typeof got.text !== "string") throw explain(who, m, Number(got.status) || 502, String(got.detail ?? "").slice(0, 2000), Number(got.wait) || 0);
     if (got) {
       const text = got.text!.slice(0, 200000).replace(/^[\s\S]*<\/think>/, "").trim();
       if (!text) throw new Fail(502, "empty", `${name} returned an empty answer. Press Continue to try again.`, 1800);

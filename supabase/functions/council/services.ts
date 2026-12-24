@@ -20,7 +20,7 @@ export type Service = {
 
 export const SERVICES: Record<string, Service> = {
   // ---------- nothing to set up: the visitor's own connection has its own limit ----------
-  ovh: { name: "OVHcloud", how: "browser", cost: "free", base: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", max: 8000, about: "Open models hosted in Europe. 2 requests a minute for each model.", page: "https://endpoints.ai.cloud.ovh.net/" },
+  ovh: { name: "OVHcloud", how: "browser", cost: "free", base: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", max: 8000, about: "Open models hosted in Europe. A small free allowance for each internet connection.", page: "https://endpoints.ai.cloud.ovh.net/" },
   kilo: { name: "Kilo Gateway", how: "browser", cost: "free", base: "https://api.kilo.ai/api/gateway", max: 8000, about: "Free models, about 200 requests an hour. They may learn from what you write.", page: "https://kilo.ai/docs/gateway" },
   // ---------- official sign-in ----------
   puter: { name: "Puter", how: "browser", cost: "free", base: "https://api.puter.com", about: "Claude, ChatGPT, Gemini, Grok and more, on the free monthly allowance of your Puter account.", page: "https://puter.com",

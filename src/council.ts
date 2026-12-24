@@ -111,7 +111,7 @@ const must = <T,>(r: { data: T | null; error: { message: string } | null }): T =
 // These services count requests for each visitor, so the call has to leave from the visitor's own connection.
 
 interface Asked { member: Member; url: string; body: { model: string; messages: { role: string; content: string }[]; max_tokens?: number } }
-interface Given { member: Member; text?: string; tokens?: number; ms?: number; cut?: boolean; status?: number; detail?: string }
+interface Given { member: Member; text?: string; tokens?: number; ms?: number; cut?: boolean; status?: number; detail?: string; wait?: number }
 const HERE = Object.keys(SERVICES).filter((s) => SERVICES[s].how === 'browser' && s !== 'puter');
 let puterKey = ''; // remembers, for this person on this device, that Puter is connected
 export const usePuterFor = (user: string) => { puterKey = `ac-puter:${user}`; };
@@ -143,7 +143,7 @@ async function runHere({ member, url, body }: Asked): Promise<Given> {
     const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'omit', referrerPolicy: 'origin', signal: AbortSignal.timeout(75000) });
     const data = await res.json().catch(() => null);
     const wrong = data?.error ?? data?.choices?.[0]?.error;
-    if (!res.ok || wrong) return { member, status: res.ok ? Number(wrong?.code) || 502 : res.status, detail: JSON.stringify(wrong ?? data ?? '').slice(0, 1500) };
+    if (!res.ok || wrong) return { member, status: res.ok ? Number(wrong?.code) || 502 : res.status, detail: JSON.stringify(wrong ?? data ?? '').slice(0, 1500), wait: Number(res.headers.get('retry-after')) || undefined };
     const choice = data?.choices?.[0];
     return { member, text: words(choice?.message?.content), tokens: Number(data?.usage?.total_tokens) || undefined, ms: Date.now() - from, cut: choice?.finish_reason === 'length' };
   } catch (e) {
