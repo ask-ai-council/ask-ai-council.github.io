@@ -66,7 +66,7 @@ const must = <T,>(r: { data: T | null; error: { message: string } | null }): T =
   return r.data as T;
 };
 
-export async function call<T>(body: Record<string, unknown>): Promise<T> {
+export async function call<T>(body: Record<string, unknown>, tries = 0): Promise<T> {
   const { data } = await supabase.auth.getSession();
   if (!data.session) throw new CouncilError('signed_out', 'Your session has expired. Sign in again.');
   let res: Response;
@@ -79,6 +79,8 @@ export async function call<T>(body: Record<string, unknown>): Promise<T> {
   } catch {
     throw new CouncilError('offline', 'The council server could not be reached. Check your connection, then press Continue.');
   }
+  // Supabase recycles its servers now and then, even mid-step. Finished steps are saved, so asking again is safe.
+  if (res.status === 546 && tries < 2) return call<T>(body, tries + 1);
   const out = await res.json().catch(() => null);
   if (!res.ok || !out) throw new CouncilError(out?.error?.code ?? 'unknown', out?.error?.message ?? `The council server returned an error (${res.status}).`);
   return out as T;
