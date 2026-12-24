@@ -33,6 +33,7 @@ function Part({ run }: { run: MakeRun }) {
       <div className="facts">
         <h3>{o.name}</h3>
         {part && <p>{part.size.map(mm).join(' × ')} mm overall, {mm(part.volume / 1000)} cm³</p>}
+        {part && part.bodies > 1 && <p>In {part.bodies} separate bodies: SolidWorks opens it as a multibody part.</p>}
         {!!o.assumptions?.length && <><h4>Chosen for you: check these before you make the part</h4><ul>{o.assumptions.map((a, i) => <li key={i}>{a}</li>)}</ul></>}
       </div>
       <footer>

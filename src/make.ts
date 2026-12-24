@@ -5,10 +5,10 @@ export type Kind = 'answer' | 'image' | 'video' | 'part';
 export type Shape = 'square' | 'wide' | 'tall';
 export interface Output {
   path?: string; by?: string; model?: string; shape?: Shape; shots?: { prompt: string; move: Move; path?: string }[];
-  name?: string; brief?: string; briefBy?: Member; assumptions?: string[]; code?: string; author?: Member; tries?: number; built?: boolean;
+  name?: string; brief?: string; briefBy?: Member; assumptions?: string[]; code?: string; author?: Member; tries?: number; built?: boolean; bodies?: number;
   skipped?: { member: Member; why: string }[];
 }
-export interface Built { size: number[]; volume: number; vertices: number[]; normals: number[]; triangles: number[]; lines: number[]; step: Blob; stl: Blob }
+export interface Built { bodies: number; loose: string; size: number[]; volume: number; vertices: number[]; normals: number[]; triangles: number[]; lines: number[]; step: Blob; stl: Blob }
 export type MakeRun = Run & { kind: Kind; output: Output | null };
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -103,8 +103,13 @@ export async function runMake(start: MakeRun, opt: { shape: Shape; shots: number
     for (;;) {
       if (stopped()) return run;
       update(run, 'Building the solid');
-      try { await build(run.output!.code!); break; } catch (e) {
-        if (e instanceof CouncilError) throw e;
+      try {
+        const { bodies, loose } = await build(run.output!.code!);
+        // After the last attempt a part in several bodies is still useful: SolidWorks opens it as a multibody part.
+        if (bodies === 1 || run.output!.tries! >= 4) { run = { ...run, output: { ...run.output!, bodies } }; break; }
+        throw new Error(`The result is ${bodies} separate pieces, but it must be one solid. The pieces occupy: ${loose}. Pieces that only touch at a face, edge or corner do not join, and a cut may have removed the material between them. Move or extend the loose pieces so that they go at least 2 mm into the main body.`);
+      } catch (e) {
+        if (e instanceof CouncilError || run.output!.tries! >= 4) throw e instanceof CouncilError ? e : new Error('The part could not be built after several attempts. Describe it more simply, or with exact dimensions.');
         await step({ error: (e as Error).message }, 'Correcting the model');
       }
     }
