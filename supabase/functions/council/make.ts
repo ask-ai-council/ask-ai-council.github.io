@@ -68,12 +68,14 @@ From 2D to 3D:
   drawing.sketchOnPlane("XZ").revolve()    full turn around the Z axis: draw the half profile with x = radius (x >= 0) and y = height
 Extruding from "XZ" goes towards -Y, from "YZ" towards +X.
 Solids:
-  makeCylinder(radius, height, [baseX, baseY, baseZ], [dirX, dirY, dirZ])   makeBox([x1, y1, z1], [x2, y2, z2])   makeSphere(radius)
+  makeCylinder(radius, height, [baseX, baseY, baseZ], [dirX, dirY, dirZ])   makeBox([x1, y1, z1], [x2, y2, z2]) from one corner to the opposite one   makeSphere(radius)
   a.cut(b), a.fuse(b), a.intersect(b), a.translate(x, y, z), a.rotate(degrees, [px, py, pz], [ax, ay, az]), a.mirror("XZ")
   a.fillet(radius, (e) => e.inPlane("XY", height))   a.chamfer(size, (e) => e.inDirection("Z"))
 Rules:
 - Put every dimension in a named constant at the top, with a short comment.
 - translate, rotate and mirror use up the original. To keep it, copy it first: part.fuse(part.clone().mirror("XZ")).
+- Every feature must go at least 2 mm into the piece it is attached to. Pieces that only touch at a face, an edge or a corner stay separate, and the part is refused. Check the coordinates of each foot, rib, flange and nozzle for this.
+- Fuse all the outside shapes first; then cut the cavities, bores and holes. Leave a closed wall wherever something is attached.
 - Make cutting tools longer than the material on both sides so that no thin skin is left.
 - Prefer revolve for turned parts and simple booleans for the rest. Apply fillets and chamfers last, and only when they are asked for or clearly needed: they are the most common cause of failure.
 - Do not model threads: cut the hole or shaft at the right diameter and say so in a comment.
@@ -131,7 +133,7 @@ ASSUMPTIONS: each value you chose yourself, one per line starting with "- ", or 
   const order: Member[] = !out.author ? usual : out.tries >= 2 ? [...usual.filter((m) => m !== out.author), out.author] : [out.author, ...usual];
   const r = await firstAble(run, [...new Set(order)], CAD,
     `${out.earlier ? `Code of the earlier part, to adapt if the request changes it:\n${out.earlier}\n\n` : ""}Request:\n${run.question}\n\nSpecification:\n${out.brief}\n\n${opt.error
-      ? `Your previous code failed.\nCode:\n${out.code}\n\nError:\n${String(opt.error).slice(0, 600)}\n\nFind the cause and return the full corrected code. If a fillet or chamfer failed, reduce it or leave it out.`
+      ? `Your previous code failed.\nCode:\n${out.code}\n\nError:\n${String(opt.error).slice(0, 1200)}\n\nFind the cause and return the full corrected code. If a fillet or chamfer failed, reduce it or leave it out.`
       : "Write the code."}\nReturn one JavaScript code block and nothing else.`, isCode);
   return save(t, run, { ...out, code: code(r.text), author: r.by, model: modelOf(r.by, run.models), tries: (out.tries ?? 0) + 1, skipped: [...(out.skipped ?? []), ...r.skipped] });
 }
