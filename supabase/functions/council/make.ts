@@ -113,7 +113,7 @@ export async function makePart(t: Tools, run: Run, opt: Json): Promise<Json> {
     const past: Run[] = await t.db(`/rest/v1/ac_runs?conversation_id=eq.${run.conversation_id}&kind=eq.part&created_at=lt.${encodeURIComponent(run.created_at)}&order=created_at.desc&limit=1`);
     const before = past[0]?.output?.code ? { brief: past[0].output.brief, code: past[0].output.code } : null;
     const r = await firstAble(run, ["chatgpt", "gemini", "claude", "groq"],
-      `You are a mechanical design engineer. Turn the request into a precise specification that a colleague will model in CAD as one solid part. Give the overall shape, then every dimension in millimetres with its position, hole sizes and patterns, and which way the part stands. Fill gaps with sensible engineering values. If you use a standard size, name the standard and give the numbers, and say when you are not certain of them. Keep it short and exact. Write in the language of the request.
+      `You are a mechanical design engineer. Turn the request into a precise specification that a colleague will model in CAD as one solid part. Give the overall shape, then every dimension in millimetres with its position, hole sizes and patterns, and which way the part stands. Fill gaps with sensible engineering values. If you use a standard size, name the standard and give the numbers, and say when you are not certain of them. Keep it short and exact. If the request names a machine or asks for realism, include what makes it recognisable, such as flanges with bolt holes, hubs, ribs, feet and stepped covers: up to about 12 features, each one a simple cylinder, box or turned profile that clearly overlaps the main body. Write in the language of the request.
 Answer in this form, with nothing before or after it:
 NAME: a short name for the part
 SPECIFICATION: the specification
@@ -126,7 +126,9 @@ ASSUMPTIONS: each value you chose yourself, one per line starting with "- ", or 
   }
   if (out.code && !opt.error) return out;
   if (out.tries >= 4) throw new Fail(422, "failed", "The part could not be built after several attempts. Describe it more simply, or with exact dimensions.");
-  const order: Member[] = out.author ? [out.author, "claude", "chatgpt", "gemini", "groq"] : ["claude", "chatgpt", "gemini", "groq"];
+  // After two failures another AI takes over, because the same one tends to repeat its mistake.
+  const usual: Member[] = ["claude", "chatgpt", "gemini", "deepseek", "kimi", "glm", "groq"];
+  const order: Member[] = !out.author ? usual : out.tries >= 2 ? [...usual.filter((m) => m !== out.author), out.author] : [out.author, ...usual];
   const r = await firstAble(run, [...new Set(order)], CAD,
     `${out.earlier ? `Code of the earlier part, to adapt if the request changes it:\n${out.earlier}\n\n` : ""}Request:\n${run.question}\n\nSpecification:\n${out.brief}\n\n${opt.error
       ? `Your previous code failed.\nCode:\n${out.code}\n\nError:\n${String(opt.error).slice(0, 600)}\n\nFind the cause and return the full corrected code. If a fillet or chamfer failed, reduce it or leave it out.`
