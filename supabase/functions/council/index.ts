@@ -2,7 +2,7 @@
 // The browser asks for one step at a time, so a debate survives a closed tab and can be resumed.
 
 import { AI, ALL, ask, Fail, isMember, keyOf, listModels, modelOf, type Json, type Member } from "./providers.ts";
-import { makeImage, makePart, makeVideo } from "./make.ts";
+import { makePart, makePictures } from "./make.ts";
 
 type Run = {
   id: string; conversation_id: string; question: string; mode: "debate" | "teamwork";
@@ -261,8 +261,7 @@ async function handle(req: Request): Promise<unknown> {
   if (!run) throw new Fail(404, "gone", "This debate no longer exists.");
   if (body.phase === "make") {
     const tools = { db, upload: storage(auth) };
-    const output = run.kind === "image" ? await makeImage(tools, run, body.shape)
-      : run.kind === "video" ? await makeVideo(tools, run, body)
+    const output = run.kind === "image" || run.kind === "video" ? await makePictures(tools, run, body)
       : run.kind === "part" ? await makePart(tools, run, body)
       : null;
     if (!output) throw new Fail(400, "bad_request", "Unknown request.");
