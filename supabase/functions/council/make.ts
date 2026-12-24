@@ -1,6 +1,7 @@
 // Pictures, videos and 3D parts.
 
-import { AI, ALL, ask, Fail, keyOf, modelOf, type Json, type Member } from "./providers.ts";
+import { ALL, ask, Fail, info, isMember, keyOf, modelOf, type Json, type Member, type Who } from "./providers.ts";
+import { rank } from "./router.ts";
 
 export type Tools = {
   db: (path: string, method?: string, body?: unknown) => Promise<any>;
@@ -21,11 +22,11 @@ const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)
 // ---------- pictures and videos, free services only ----------
 
 /** One AI writes the picture prompts: one for a picture, several matching shots for a video. */
-export async function makePictures(t: Tools, run: Run, opt: Json): Promise<Json> {
+export async function makePictures(who: Who, t: Tools, run: Run, opt: Json): Promise<Json> {
   const out = run.output ?? {};
   if (!out.shots) {
     const n = run.kind === "video" ? ([1, 2, 3, 4].includes(opt.shots) ? opt.shots : 1) : 1;
-    const r = await firstAble(run, ["chatgpt", "gemini", "groq", "claude"],
+    const r = await firstAble(who, run, run.members.length ? ["chatgpt", "gemini", "groq", "claude"] : await rank(who, "writing"),
       `You write prompts for an image generator. Turn the request into ${n === 1 ? "one prompt" : `${n} prompts, one for each shot of a short film that tells the request in order`}. Write each prompt in English, 25 to 60 words: the main subject first and exactly as asked, then its key visible features, the setting, light, viewpoint and style. Name what makes the object recognisable, because the generator does not know technical terms well: describe shapes, not only names. Ask for no text, letters or logos in the picture.${n > 1 ? " Every shot must show the same subject, place, light and style, so repeat those words in every prompt; change only the viewpoint or the action." : ""}
 Answer with exactly ${n} line${n > 1 ? "s" : ""} and nothing else, each in this form:
 SHOT: the prompt`,
@@ -33,6 +34,8 @@ SHOT: the prompt`,
     const moves = ["in", "right", "out", "left"];
     return save(t, run, { shots: shots(r.text).slice(0, n).map((prompt, i) => ({ prompt, move: moves[i % 4] })), briefBy: r.by, shape: ["wide", "square", "tall"].includes(opt.shape) ? opt.shape : "wide", skipped: r.skipped });
   }
+  // The administrator's own Cloudflare plan is for the administrator only.
+  if (!who.admin) return out;
   // With Cloudflare's free plan the server draws. Without it, the browser uses the keyless service.
   const account = (Deno.env.get("CLOUDFLARE_ACCOUNT_ID") ?? "").trim(), token = (Deno.env.get("CLOUDFLARE_API_TOKEN") ?? "").trim();
   const shot = out.shots[opt.shot];
@@ -91,14 +94,14 @@ for (let i = 0; i < N; i++) {
 return part;`;
 
 /** Tries each AI in turn, so one without credit does not stop the work. */
-async function firstAble(run: Run, order: Member[], system: string, user: string, ok: (s: string) => boolean): Promise<{ by: Member; text: string; skipped: Json[] }> {
-  const able = [...new Set([...order, ...ALL])].filter((m) => run.members.includes(m) && keyOf(m));
+async function firstAble(who: Who, run: Run, order: Member[], system: string, user: string, ok: (s: string) => boolean): Promise<{ by: Member; text: string; skipped: Json[] }> {
+  const able = (run.members.length ? [...new Set([...order, ...ALL, ...run.members])].filter((m) => run.members.includes(m)) : order.slice(0, 5)).filter((m) => isMember(m) && keyOf(who, m));
   const skipped: Json[] = [];
   for (const m of able) {
     try {
-      const text = await ask(m, modelOf(m, run.models), system, user);
+      const text = await ask(who, m, modelOf(m, run.models), system, user);
       if (ok(text)) return { by: m, text, skipped };
-      skipped.push({ member: m, why: `${AI[m].name} did not return a usable result.` });
+      skipped.push({ member: m, why: `${info(m).name} did not return a usable result.` });
     } catch (e) {
       if (!(e instanceof Fail)) throw e;
       skipped.push({ member: m, why: e.message });
@@ -109,12 +112,12 @@ async function firstAble(run: Run, order: Member[], system: string, user: string
 const code = (s: string) => (s.match(/```(?:js|javascript|ts|typescript)?\s*\n([\s\S]*?)```/)?.[1] ?? s).trim();
 const isCode = (s: string) => /\breturn\b/.test(code(s)) && !/\bimport\b/.test(code(s));
 
-export async function makePart(t: Tools, run: Run, opt: Json): Promise<Json> {
+export async function makePart(who: Who, t: Tools, run: Run, opt: Json): Promise<Json> {
   const out = run.output ?? {};
   if (!out.brief) {
     const past: Run[] = await t.db(`/rest/v1/ac_runs?conversation_id=eq.${run.conversation_id}&kind=eq.part&created_at=lt.${encodeURIComponent(run.created_at)}&order=created_at.desc&limit=1`);
     const before = past[0]?.output?.code ? { brief: past[0].output.brief, code: past[0].output.code } : null;
-    const r = await firstAble(run, ["chatgpt", "gemini", "claude", "groq"],
+    const r = await firstAble(who, run, run.members.length ? ["chatgpt", "gemini", "claude", "groq"] : await rank(who, "engineering"),
       `You are a mechanical design engineer. Turn the request into a precise specification that a colleague will model in CAD as one solid part. Give the overall shape, then every dimension in millimetres with its position, hole sizes and patterns, and which way the part stands. Fill gaps with sensible engineering values. If you use a standard size, name the standard and give the numbers, and say when you are not certain of them. Keep it short and exact. If the request names a machine or asks for realism, include what makes it recognisable, such as flanges with bolt holes, hubs, ribs, feet and stepped covers: up to about 12 features, each one a simple cylinder, box or turned profile that clearly overlaps the main body. Write in the language of the request.
 Answer in this form, with nothing before or after it:
 NAME: a short name for the part
@@ -129,9 +132,9 @@ ASSUMPTIONS: each value you chose yourself, one per line starting with "- ", or 
   if (out.code && !opt.error) return out;
   if (out.tries >= 4) throw new Fail(422, "failed", "The part could not be built after several attempts. Describe it more simply, or with exact dimensions.");
   // After two failures another AI takes over, because the same one tends to repeat its mistake.
-  const usual: Member[] = ["claude", "chatgpt", "gemini", "deepseek", "kimi", "glm", "groq"];
+  const usual: Member[] = run.members.length ? ["claude", "chatgpt", "gemini", "deepseek", "kimi", "glm", "groq"] : await rank(who, "code");
   const order: Member[] = !out.author ? usual : out.tries >= 2 ? [...usual.filter((m) => m !== out.author), out.author] : [out.author, ...usual];
-  const r = await firstAble(run, [...new Set(order)], CAD,
+  const r = await firstAble(who, run, [...new Set(order)], CAD,
     `${out.earlier ? `Code of the earlier part, to adapt if the request changes it:\n${out.earlier}\n\n` : ""}Request:\n${run.question}\n\nSpecification:\n${out.brief}\n\n${opt.error
       ? `Your previous code failed.\nCode:\n${out.code}\n\nError:\n${String(opt.error).slice(0, 1200)}\n\nFind the cause and return the full corrected code. If a fillet or chamfer failed, reduce it or leave it out.`
       : "Write the code."}\nReturn one JavaScript code block and nothing else.`, isCode);

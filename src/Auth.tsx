@@ -28,7 +28,7 @@ export function Auth() {
     <div className="door">
       <form onSubmit={submit}>
         <h1>AI COUNCIL <span>2.0</span></h1>
-        <p>ChatGPT, Claude, Gemini and Groq at one table. They answer, challenge each other, and give you one decision.</p>
+        <p>Different AIs, one team. They work on your task together and give you one answer.</p>
         <label>Email<input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         {mode !== 'reset' && <label>Password<input type="password" required minLength={8} autoComplete={mode === 'in' ? 'current-password' : 'new-password'} value={password} onChange={(e) => setPassword(e.target.value)} /></label>}
         {note && <p role="status" className={note.bad ? 'warn' : 'good'}>{note.text}</p>}
