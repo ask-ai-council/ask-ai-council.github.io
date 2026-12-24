@@ -3,7 +3,24 @@ import Markdown from 'react-markdown';
 import gfm from 'remark-gfm';
 import { challengesTo, hue, nameOf, stagesOf, turnOf, type Choice, type Live, type Member, type Plan, type Run, type Stage } from './council';
 
-export const Prose = ({ text }: { text: string }) => <div className="prose"><Markdown remarkPlugins={[gfm]}>{text}</Markdown></div>;
+/** A finished web page in an answer can be opened and saved. The frame is isolated: the page cannot reach this site or the account. */
+const pageIn = (text: string) => text.match(/```html?\s*\n([\s\S]*?<\/html>)\s*```/i)?.[1] ?? text.match(/^\s*(<!doctype html[\s\S]*<\/html>)/i)?.[1] ?? null;
+function Page({ html }: { html: string }) {
+  const save = () => { const u = URL.createObjectURL(new Blob([html], { type: 'text/html' })); const a = document.createElement('a'); a.href = u; a.download = 'website.html'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); };
+  return (
+    <div className="site">
+      <iframe title="The web page" sandbox="allow-scripts allow-forms" srcDoc={html} />
+      <p><span>This is the working page.</span><button className="soft" onClick={save}>Download the page</button></p>
+    </div>
+  );
+}
+const Final = ({ text }: { text: string }) => {
+  const html = pageIn(text);
+  if (!html) return <Prose text={text} />;
+  const rest = text.replace(/```html?\s*\n[\s\S]*?<\/html>\s*```/i, '').replace(html, '').trim();
+  return <><Page html={html} />{rest && <Prose text={rest} />}<details><summary>See the code</summary><div className="prose"><pre><code>{html}</code></pre></div></details></>;
+};
+const Prose = ({ text }: { text: string }) => <div className="prose"><Markdown remarkPlugins={[gfm]}>{text}</Markdown></div>;
 const Who = ({ m }: { m: Member }) => <b className="who" style={hue(m)}>{nameOf(m)}</b>;
 const LABEL: Record<Stage, string> = { plan: 'Assignment', answer: 'Answers', challenge: 'Challenges', reply: 'Replies', verdict: 'Decision', work: 'Work', exchange: 'Exchange' };
 const POSITION = { held: 'stands by it', revised: 'corrects it', withdrawn: 'withdraws it' };
@@ -37,7 +54,7 @@ function TeamView({ run, live, running, note, canContinue, onContinue }: Props) 
       )}
       {v && (
         <section className="verdict" id={`verdict-${run.id}`}>
-          <Prose text={v.final_answer} />
+          <Final text={v.final_answer} />
           <footer><span>{v.single || work.length < 2 ? `Answered by ${nameOf(v.single ?? work[0]?.member ?? run.judge!)}` : `Made together by ${work.map((t) => nameOf(t.member)).join(', ').replace(/, ([^,]*)$/, ' and $1')}`}</span><button className="text" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button></footer>
         </section>
       )}
@@ -51,7 +68,7 @@ function TeamView({ run, live, running, note, canContinue, onContinue }: Props) 
             <section key={t.member} className="share" style={hue(t.member)}>
               <p className="to"><Who m={t.member} /> {t.content.role}</p>
               <Prose text={t.content.text || 'No note.'} />
-              {t.content.solution ? <details><summary>Read version {work.slice(0, i + 1).filter((x) => x.content.solution).length} of the solution</summary><Prose text={t.content.solution} /></details> : <p className="quiet">Left the solution as it was.</p>}
+              {t.content.solution ? <details><summary>Read version {work.slice(0, i + 1).filter((x) => x.content.solution).length} of the solution</summary><Final text={t.content.solution} /></details> : <p className="quiet">Left the solution as it was.</p>}
             </section>
           ))}
           {talk.length > 0 && <h3>Then they checked it together</h3>}

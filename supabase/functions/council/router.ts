@@ -71,13 +71,15 @@ export function roles(task: Task, members: Member[]): Record<Member, string> {
   if (!free.length) return {};
   const slots = TEAM[task] ?? OTHER;
   const taken = new Map<number, Member>();
+  const roomy = (m: Member) => info(m).service !== "groq"; // Groq's free plan is too small to open a large piece of work
   const rest = free.filter((m) => { // first, everyone who clearly suits a role
-    const at = slots.findIndex(([, suits], i) => !taken.has(i) && suits.test(info(m).model));
+    const at = slots.findIndex(([, suits], i) => !taken.has(i) && suits.test(info(m).model) && (i > 0 || roomy(m)));
     if (at >= 0) taken.set(at, m);
     return at < 0;
   });
   if (!taken.has(0)) { // someone must open the work
-    const lead = rest.shift() ?? free[0];
+    const lead = rest.find(roomy) ?? free.find(roomy) ?? free[0];
+    if (rest.includes(lead)) rest.splice(rest.indexOf(lead), 1);
     for (const [i, m] of taken) if (m === lead) taken.delete(i);
     taken.set(0, lead);
   }

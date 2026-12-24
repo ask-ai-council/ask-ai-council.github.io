@@ -108,7 +108,7 @@ async function background(db: Db, run: Run): Promise<string> {
   );
   const lines = past.reverse().filter((r) => r.verdict?.final_answer)
     .map((r) => `Asked: ${clip(r.question, 600)}\nCouncil decided: ${clip(r.verdict!.final_answer, 1200)}`);
-  return lines.length ? `Earlier in this conversation:\n${lines.join("\n\n")}\n\n` : "";
+  return `Today is ${new Date().toISOString().slice(0, 10)}.\n\n${lines.length ? `Earlier in this conversation:\n${lines.join("\n\n")}\n\n` : ""}`;
 }
 
 async function planStep(who: Who, db: Db, run: Run, without: unknown) {

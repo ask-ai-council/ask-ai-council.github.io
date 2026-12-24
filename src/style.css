@@ -130,6 +130,7 @@ details summary { cursor: pointer; font-weight: 600; padding: 8px 0; } details .
 .account { margin: 10px 0; padding: 14px 16px; background: #1f1f1f; border-radius: 6px; display: grid; gap: 8px; } .account > div { display: flex; justify-content: space-between; } .account .ok { color: var(--chatgpt); font-weight: 600; } .account .off { color: var(--ink-2); } .account p { font-size: 14px; }
 .invite { display: flex; gap: 8px; } .invite input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--ink-2); border-radius: 6px; background: #1f1f1f; }
 .guests { list-style: none; padding: 0; margin: 8px 0 0; } .guests li { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid var(--rule); padding: 4px 0; } .guests span { overflow: hidden; text-overflow: ellipsis; }
+.site iframe { display: block; width: 100%; height: min(70vh, 720px); border: 0; background: #fff; } .site p { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; color: var(--ink-2); } .verdict pre { max-height: 60vh; }
 .only-small { display: none; }
 @media (max-width: 860px) {
   .app { grid-template-columns: minmax(0, 1fr); } .only-small { display: inline-grid; } .side { position: fixed; inset: 0 auto 0 0; width: 290px; z-index: 5; visibility: hidden; transform: translateX(-100%); transition: transform .2s, visibility .2s; } .side.open { transform: none; visibility: visible; } .shade { position: fixed; inset: 0; background: rgb(0 0 0 / .7); z-index: 4; }
