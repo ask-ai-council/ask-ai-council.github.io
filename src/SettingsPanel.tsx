@@ -40,13 +40,18 @@ export function SettingsPanel({ settings, status, onChange, onCheck, onClose, ma
                       {options.map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
                   </label>
-                ) : <p>Add a secret named <code>{st?.secret}</code>.</p>}
+                ) : <p>Add a secret named <code>{st?.secret}</code>{st?.secret === 'NVIDIA_API_KEY' && ' (free, see below)'}.</p>}
                 {broken && <p className="warn">{got as string}</p>}
               </li>
             );
           })}
         </ul>
         <button className="soft" disabled={checking} onClick={async () => { setChecking(true); await onCheck(); setChecking(false); }}>{checking ? 'Checking' : 'Check connections'}</button>
+
+        {status && !status.deepseek.connected && <>
+          <h3>One free key for DeepSeek, GLM, Kimi and MiniMax</h3>
+          <p className="help">1. Open <a href="https://build.nvidia.com/settings/api-keys" target="_blank" rel="noreferrer">build.nvidia.com</a>, create a free account (NVIDIA checks your phone number, no bank card) and press Generate API Key.<br />2. In <a href="https://supabase.com/dashboard/project/_/functions/secrets" target="_blank" rel="noreferrer">Supabase, Edge Functions, Secrets</a>, add it with the name <code>NVIDIA_API_KEY</code>.<br />3. Press Check connections here. All four join at once.</p>
+        </>}
 
         <h3>Better free pictures</h3>
         <p className="help">Pictures and videos already work for free. For sharper ones without a watermark, open a free Cloudflare account (no card), then add two secrets in Supabase: <code>CLOUDFLARE_ACCOUNT_ID</code> and <code>CLOUDFLARE_API_TOKEN</code>, made with the Workers AI template.</p>

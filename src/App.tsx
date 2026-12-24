@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { ArrowUp, Menu, Plus, Settings as Gear, Square, Trash2, X } from 'lucide-react';
 import {
-  DEFAULTS, MAKER, MEMBERS, NAME, call, createConversation, createRun, deleteConversation, listConversations, loadRuns,
+  DEFAULTS, MAKER, MEMBERS, SEATS, NAME, call, createConversation, createRun, deleteConversation, listConversations, loadRuns,
   loadSettings, pickJudge, runCouncil, saveSettings, supabase, touch,
   type Conversation, type Live, type Member, type Run, type Settings, type Status,
 } from './council';
@@ -166,8 +166,12 @@ function Council({ email }: { email: string }) {
   };
 
   const now = live?.state;
-  const toggle = (m: Member) =>
+  const toggle = (m: Member) => {
+    if (!status![m].connected) return setPanel(true);
+    if (!seated.includes(m) && seated.length >= SEATS) return setError(`The table has ${SEATS} seats. Take one AI out first.`);
+    setError('');
     change({ members: MEMBERS.filter((x) => (x === m ? !settings.members.includes(m) : settings.members.includes(x))) });
+  };
 
   return (
     <div className="app">
@@ -227,10 +231,10 @@ function Council({ email }: { email: string }) {
                 const on = settings.members.includes(m) && !!status?.[m].connected;
                 const working = !!now?.busy.includes(m);
                 return (
-                  <button key={m} className={`seat ${m}${on ? ' on' : ''}${working ? ' working' : ''}`} aria-pressed={on}
-                    disabled={!status || busy || !status[m].connected} onClick={() => toggle(m)}>
+                  <button key={m} className={`seat ${m}${status && !status[m].connected ? ' none' : ''}${on ? ' on' : ''}${working ? ' working' : ''}`} aria-pressed={on}
+                    disabled={!status || busy} onClick={() => toggle(m)}>
                     <b>{NAME[m]}</b>
-                    <small>{!status ? 'Checking' : !status[m].connected ? 'Not connected' : working ? DOING[now!.stage] : on ? 'Taking part' : 'Sitting out'}</small>
+                    <small>{!status ? 'Checking' : !status[m].connected ? 'Needs a key' : working ? DOING[now!.stage] : on ? 'Taking part' : 'Sitting out'}</small>
                   </button>
                 );
               })}
