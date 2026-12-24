@@ -141,7 +141,7 @@ function Council({ email }: { email: string }) {
         setLive({ run: r.id, chat: r.conversation_id, state });
       });
       setRuns((all) => all.map((x) => (x.id === last.id ? last : x)));
-      const text = !last.verdict ? 'Stopped. Everything said so far is saved.' : Object.values(missing).join(' ');
+      const text = !last.verdict ? 'Stopped. Everything said so far is saved.' : last.mode === 'auto' ? '' : Object.values(missing).join(' '); // Automatic has already replaced them
       setNotes((n) => ({ ...n, [run.id]: text }));
       if (last.verdict) setTimeout(() => document.getElementById(`verdict-${run.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60);
     } catch (e) {
