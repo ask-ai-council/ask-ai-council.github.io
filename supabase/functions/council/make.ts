@@ -1,6 +1,6 @@
 // Pictures, videos and 3D parts.
 
-import { AI, ask, Fail, keyOf, modelOf, type Json, type Member } from "./providers.ts";
+import { AI, ALL, ask, Fail, keyOf, modelOf, type Json, type Member } from "./providers.ts";
 
 export type Tools = {
   db: (path: string, method?: string, body?: unknown) => Promise<any>;
@@ -90,7 +90,7 @@ return part;`;
 
 /** Tries each AI in turn, so one without credit does not stop the work. */
 async function firstAble(run: Run, order: Member[], system: string, user: string, ok: (s: string) => boolean): Promise<{ by: Member; text: string; skipped: Json[] }> {
-  const able = order.filter((m) => run.members.includes(m) && keyOf(m));
+  const able = [...new Set([...order, ...ALL])].filter((m) => run.members.includes(m) && keyOf(m));
   const skipped: Json[] = [];
   for (const m of able) {
     try {
