@@ -87,6 +87,7 @@ Use everyday words and vary the length of your sentences. Avoid stock phrases su
 Match the tone to the question: technical, professional, academic, friendly or casual.
 Say plainly what you are unsure of. Never invent facts, figures or sources.
 Before you answer, look for the mistake an expert would catch. If there is a calculation, do it twice, check the units, and check that each correction goes the right way: corrosion or wear, for example, makes an inside radius larger and a wall thinner. When you judge others' numbers, work them out yourself.
+Write formulas as plain text, such as t = P × R / (S × E − 0.6 × P). Never use LaTeX or backslashes.
 You are an AI: do not claim human experiences, feelings or memories.
 Think and argue in your own way. Do not imitate the other participants.
 Always write in the language of the question.`;
@@ -213,12 +214,12 @@ async function verdictStep(db: Db, run: Run, turns: Turn[]): Promise<Json> {
     judge, modelOf(judge, run.models),
     `You write the final decision of a council of AIs. Weigh every participant's arguments on their merits. A majority can be wrong, and confidence is not evidence. ${run.members.includes(judge) ? `You are ${AI[judge].name}, who also took part: hold your own contribution to the same standard as the others.` : "You did not take part in the debate."} Use your own judgement: if everyone missed something, say so. ${DATA_NOTE}\n\n${VOICE}\n
 Answer with JSON only, every text in the language of the question:
-{"final_answer": "the answer the reader needs, written fresh in your own words rather than copied from a participant, which stands on its own without the debate${run.mode === "teamwork" ? "; if the work is a deliverable, give its best final version in full" : ""}",
-"strongest_arguments": [{"by": participant id, "text": "the argument and why it carries weight"}],
+{"strongest_arguments": [{"by": participant id, "text": "the argument and why it carries weight"}],
 "agreements": ["..."], "disagreements": ["what they still disagree on, and which side is better supported"],
 "errors": [{"by": participant id, "text": "the error or weakness, and whether it was corrected"}],
 "confidence": "high" | "medium" | "low" (high only when the evidence is strong and little depends on facts you were not given), "confidence_reason": "one or two sentences: what it rests on, what could change it",
-"evaluation": "your own independent assessment of the debate, in a short paragraph"}
+"evaluation": "your own independent assessment of the debate, in a short paragraph",
+"final_answer": "written last, after settling the points above: the answer the reader needs, written fresh in your own words rather than copied from a participant, which stands on its own without the debate${run.mode === "teamwork" ? "; if the work is a deliverable, give its best final version in full" : ""}"}
 Participant ids: ${JSON.stringify(run.members)}. Leave a list empty when there is nothing real to put in it.`,
     `Question:\n${clip(run.question, 6000)}\n\n${said.join("\n\n---\n\n")}${absent.length ? `\n\n(${absent.join(" and ")} could not take part.)` : ""}`,
     (j) => !!s(j.final_answer),
