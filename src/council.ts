@@ -12,7 +12,7 @@ export const NAME: Record<Member, string> = { chatgpt: 'ChatGPT', claude: 'Claud
 export const MAKER: Record<Member, string> = { chatgpt: 'OpenAI', claude: 'Anthropic', gemini: 'Google', groq: 'Groq' };
 
 export interface Conversation { id: string; title: string; updated_at: string }
-export interface Plan { coordinator: Member; lead: Member; reason: string; brief: string }
+export interface Plan { coordinator: Member; lead: Member; reason: string; brief: string; instead_of?: Member }
 export interface Verdict {
   final_answer: string;
   strongest_arguments: { by: Member | null; text: string }[];
@@ -46,6 +46,7 @@ export interface Run {
   plan: Plan | null;
   verdict: Verdict | null;
   ac_turns: Turn[];
+  kind?: string;
 }
 export interface Settings {
   members: Member[];
@@ -96,7 +97,7 @@ export const deleteConversation = async (id: string) =>
   void must(await supabase.from('ac_conversations').delete().eq('id', id).select());
 export const loadRuns = async (id: string) =>
   must<Run[]>(await supabase.from('ac_runs').select('*,ac_turns(*)').eq('conversation_id', id).order('created_at'));
-export const createRun = async (r: Pick<Run, 'conversation_id' | 'question' | 'mode' | 'members' | 'judge' | 'models'>) =>
+export const createRun = async (r: Pick<Run, 'conversation_id' | 'question' | 'mode' | 'members' | 'judge' | 'models' | 'kind'>) =>
   ({ ...must<Run>(await supabase.from('ac_runs').insert(r).select().single()), ac_turns: [] as Turn[] });
 
 export async function loadSettings(): Promise<Settings> {
@@ -166,6 +167,15 @@ export async function runCouncil(start: Run, stopped: () => boolean, update: (r:
       busy.splice(busy.indexOf(member), 1);
       show(phase, busy);
     }));
+    // If the AI chosen for the work cannot do it, another one takes the same task.
+    const lead = run.plan?.lead;
+    if (phase === 'answer' && run.mode === 'teamwork' && lead && failed[lead] && run.members.some((m) => !failed[m])) {
+      const { plan } = await call<{ plan: Plan }>({ action: 'step', run: run.id, phase: 'plan', without: lead });
+      run = { ...run, plan };
+      show(phase, [plan.lead]);
+      const { turn } = await call<{ turn: Turn }>({ action: 'step', run: run.id, phase, member: plan.lead });
+      run = { ...run, ac_turns: [...run.ac_turns, turn] };
+    }
     if (phase === 'answer') {
       const n = run.ac_turns.filter((t) => t.phase === 'answer').length;
       if (n < (run.mode === 'teamwork' ? 1 : 2)) {
