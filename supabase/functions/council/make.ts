@@ -24,7 +24,7 @@ const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)
 export async function makePictures(t: Tools, run: Run, opt: Json): Promise<Json> {
   const out = run.output ?? {};
   if (!out.shots) {
-    const n = run.kind === "video" ? ([2, 3, 4].includes(opt.shots) ? opt.shots : 3) : 1;
+    const n = run.kind === "video" ? ([1, 2, 3, 4].includes(opt.shots) ? opt.shots : 1) : 1;
     const r = await firstAble(run, ["chatgpt", "gemini", "groq", "claude"],
       `You write prompts for an image generator. Turn the request into ${n === 1 ? "one prompt" : `${n} prompts, one for each shot of a short film that tells the request in order`}. Write each prompt in English, 25 to 60 words: the main subject first and exactly as asked, then its key visible features, the setting, light, viewpoint and style. Name what makes the object recognisable, because the generator does not know technical terms well: describe shapes, not only names. Ask for no text, letters or logos in the picture.${n > 1 ? " Every shot must show the same subject, place, light and style, so repeat those words in every prompt; change only the viewpoint or the action." : ""}
 Answer with exactly ${n} line${n > 1 ? "s" : ""} and nothing else, each in this form:
