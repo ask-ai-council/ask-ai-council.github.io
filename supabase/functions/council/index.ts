@@ -1,4 +1,4 @@
-// AI COUNCIL server. Holds the API keys, talks to the four providers, and saves every step.
+// AI COUNCIL server. Holds the API keys, talks to the providers, and saves every step.
 // The browser asks for one step at a time, so a debate survives a closed tab and can be resumed.
 
 import { AI, ALL, ask, Fail, isMember, keyOf, listModels, modelOf, type Json, type Member } from "./providers.ts";
