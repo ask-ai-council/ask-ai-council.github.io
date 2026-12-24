@@ -1,6 +1,6 @@
 // Pictures, videos and 3D parts.
 
-import { AI, ask, explain, Fail, keyOf, modelOf, type Json, type Member } from "./providers.ts";
+import { AI, ask, Fail, keyOf, modelOf, type Json, type Member } from "./providers.ts";
 
 export type Tools = {
   db: (path: string, method?: string, body?: unknown) => Promise<any>;
@@ -8,7 +8,6 @@ export type Tools = {
 };
 type Run = { id: string; conversation_id: string; question: string; kind: string; members: Member[]; models: Json; output: Json | null; created_at: string };
 
-const GOOGLE = "https://generativelanguage.googleapis.com/v1beta";
 const save = async (t: Tools, run: Run, output: Json) => {
   await t.db(`/rest/v1/ac_runs?id=eq.${run.id}`, "PATCH", { output });
   return output;
@@ -19,83 +18,41 @@ async function folder(t: Tools, run: Run): Promise<string> {
 }
 const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
-async function post(m: Member, url: string, headers: Record<string, string>, body: unknown, what: string): Promise<any> {
-  const res = await fetch(url, {
-    method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", ...headers },
-    body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(120000),
+// ---------- pictures and videos, free services only ----------
+
+/** One AI writes the picture prompts: one for a picture, several matching shots for a video. */
+export async function makePictures(t: Tools, run: Run, opt: Json): Promise<Json> {
+  const out = run.output ?? {};
+  if (!out.shots) {
+    const n = run.kind === "video" ? ([2, 3, 4].includes(opt.shots) ? opt.shots : 3) : 1;
+    const r = await firstAble(run, ["chatgpt", "gemini", "groq", "claude"],
+      `You write prompts for an image generator. Turn the request into ${n === 1 ? "one prompt" : `${n} prompts, one for each shot of a short film that tells the request in order`}. Write each prompt in English, 25 to 60 words: the main subject first and exactly as asked, then its key visible features, the setting, light, viewpoint and style. Name what makes the object recognisable, because the generator does not know technical terms well: describe shapes, not only names. Ask for no text, letters or logos in the picture.${n > 1 ? " Every shot must show the same subject, place, light and style, so repeat those words in every prompt; change only the viewpoint or the action." : ""}
+Answer with exactly ${n} line${n > 1 ? "s" : ""} and nothing else, each in this form:
+SHOT: the prompt`,
+      `Request:\n${run.question}`, (s) => shots(s).length >= n);
+    const moves = ["in", "right", "out", "left"];
+    return save(t, run, { shots: shots(r.text).slice(0, n).map((prompt, i) => ({ prompt, move: moves[i % 4] })), briefBy: r.by, shape: ["wide", "square", "tall"].includes(opt.shape) ? opt.shape : "wide", skipped: r.skipped });
+  }
+  // With Cloudflare's free plan the server draws. Without it, the browser uses the keyless service.
+  const account = (Deno.env.get("CLOUDFLARE_ACCOUNT_ID") ?? "").trim(), token = (Deno.env.get("CLOUDFLARE_API_TOKEN") ?? "").trim();
+  const shot = out.shots[opt.shot];
+  if (!shot || shot.path || !/^[0-9a-f]{32}$/i.test(account) || !token) return out;
+  const form = new FormData();
+  form.append("prompt", shot.prompt);
+  form.append("width", out.shape === "wide" ? "1280" : out.shape === "tall" ? "720" : "1024");
+  form.append("height", out.shape === "wide" ? "720" : out.shape === "tall" ? "1280" : "1024");
+  const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/@cf/black-forest-labs/flux-2-klein-4b`, {
+    method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form, signal: AbortSignal.timeout(60000),
   }).catch(() => null);
-  if (!res) throw new Fail(504, "slow", `${AI[m].name} took too long to make the ${what}. Try again.`);
-  const data: any = await res.json().catch(() => null);
-  if (res.ok) return data;
-  const detail = JSON.stringify(data?.error ?? data ?? "").slice(0, 2000);
-  if (m === "chatgpt" && /verif/i.test(detail)) throw new Fail(502, "verify", "OpenAI wants you to verify your organization before it makes pictures: platform.openai.com, Settings, Organization.");
-  if (/safety|moderation|policy|blocked/i.test(detail) && res.status === 400) throw new Fail(422, "refused", `${AI[m].name} declined this ${what}. Describe it differently.`);
-  if (m === "gemini" && (res.status === 429 || res.status === 403) && !/api key/i.test(detail))
-    throw new Fail(502, "billing", `Google makes a ${what} only for accounts with billing turned on. Turn it on in Google AI Studio, or wait if you have reached today's limit.`);
-  throw explain(m, res.status, detail);
+  const data: any = await res?.json().catch(() => null);
+  const image = data?.result?.image;
+  if (!res?.ok || typeof image !== "string") return out; // the browser draws this one instead
+  const raw = bytes(image), png = raw[0] === 0x89;
+  const path = `${await folder(t, run)}-${opt.shot}.${png ? "png" : "jpg"}`;
+  await t.upload(path, png ? "image/png" : "image/jpeg", raw);
+  return save(t, run, { ...out, by: "Cloudflare", shots: out.shots.map((x: Json, i: number) => (i === opt.shot ? { ...x, path } : x)) });
 }
-
-// ---------- pictures ----------
-
-export async function makeImage(t: Tools, run: Run, shape: unknown): Promise<Json> {
-  if (run.output?.path) return run.output;
-  const wide = shape === "wide", tall = shape === "tall";
-  let data: string, type: string, by: Member, model: string;
-  if (keyOf("chatgpt")) {
-    by = "chatgpt"; model = "gpt-image-2.5-flare"; type = "image/jpeg";
-    const r = await post(by, "https://api.openai.com/v1/images/generations", { Authorization: `Bearer ${keyOf(by)}` },
-      { model, prompt: run.question, quality: "medium", size: wide ? "1536x1024" : tall ? "1024x1536" : "1024x1024", output_format: "jpeg", output_compression: 90 }, "picture");
-    data = r?.data?.[0]?.b64_json;
-  } else {
-    by = "gemini"; model = "gemini-nano-banana-3";
-    if (!keyOf(by)) throw new Fail(503, "not_connected", "Pictures need ChatGPT or Gemini to be connected.");
-    const r = await post(by, `${GOOGLE}/models/${model}:generateContent`, { "x-goog-api-key": keyOf(by) },
-      { contents: [{ role: "user", parts: [{ text: run.question }] }], generationConfig: { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: wide ? "3:2" : tall ? "2:3" : "1:1" } } }, "picture");
-    const part = r?.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData?.data);
-    data = part?.inlineData?.data; type = part?.inlineData?.mimeType ?? "image/png";
-  }
-  if (!data) throw new Fail(422, "refused", `${AI[by].name} returned no picture. Describe it differently.`);
-  const path = `${await folder(t, run)}.${type === "image/jpeg" ? "jpg" : type === "image/webp" ? "webp" : "png"}`;
-  await t.upload(path, type, bytes(data));
-  return save(t, run, { path, by, model });
-}
-
-// ---------- videos: started once, then checked until ready ----------
-
-export async function makeVideo(t: Tools, run: Run, opt: Json): Promise<Json> {
-  if (run.output?.path) return run.output;
-  const key = keyOf("gemini"), headers = { "x-goog-api-key": key }, model = "gemini-omni-1.2-flash";
-  if (!key) throw new Fail(503, "not_connected", "Videos need Gemini to be connected.");
-  if (!run.output?.job) {
-    const seconds = [4, 8, 15].includes(opt.seconds) ? opt.seconds : 4;
-    const r = await post("gemini", `${GOOGLE}/interactions`, headers, {
-      model, input: run.question, store: true, background: true,
-      response_format: { type: "video", aspect_ratio: opt.shape === "tall" ? "9:16" : "16:9", resolution: "720p", duration: `${seconds}s`, delivery: "uri" },
-    }, "video");
-    if (!r?.id) throw new Fail(502, "empty", "Google did not start the video. Try again.");
-    return save(t, run, { job: r.id, by: "gemini", model, seconds });
-  }
-  if (!/^[\w./-]{4,200}$/.test(run.output.job)) throw new Fail(400, "bad_request", "Unknown video.");
-  const r = await post("gemini", `${GOOGLE}/interactions/${run.output.job}`, headers, null, "video");
-  if (r?.status === "in_progress" || r?.status === "queued") return run.output;
-  const clip = (r?.steps ?? []).flatMap((s: any) => s?.content ?? []).find((c: any) => c?.type === "video");
-  if (!clip) {
-    await save(t, run, { ...run.output, job: null });
-    throw new Fail(422, "refused", "Google could not make this video, often because of its safety rules. Describe it differently.");
-  }
-  const path = `${await folder(t, run)}.mp4`;
-  if (clip.data) await t.upload(path, "video/mp4", bytes(clip.data));
-  else {
-    const id = String(clip.uri ?? "").match(/files\/([\w-]+)/)?.[1];
-    if (!id) throw new Fail(502, "empty", "Google returned the video without a file. Try again.");
-    const info = await post("gemini", `${GOOGLE}/files/${id}`, headers, null, "video");
-    if (info?.state && info.state !== "ACTIVE") return run.output;
-    const file = await fetch(`${GOOGLE}/files/${id}:download?alt=media`, { headers, signal: AbortSignal.timeout(90000) }).catch(() => null);
-    if (!file?.ok) throw new Fail(502, "down", "The video is ready but could not be fetched from Google. Try again.");
-    await t.upload(path, "video/mp4", await file.arrayBuffer());
-  }
-  return save(t, run, { ...run.output, path });
-}
+const shots = (s: string) => [...s.matchAll(/^\W*SHOT(?:\s*\d+)?\s*:\s*(.+)$/gim)].map((m) => m[1].trim().slice(0, 900)).filter(Boolean);
 
 // ---------- 3D parts: one AI writes the specification, another writes the model ----------
 
