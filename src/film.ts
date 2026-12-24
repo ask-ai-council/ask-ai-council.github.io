@@ -1,7 +1,7 @@
 import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, QUALITY_HIGH, getFirstEncodableVideoCodec } from 'mediabunny';
 
 const FPS = 25, HOLD = 4, FADE = 0.7; // seconds each shot stays, and the overlap between two shots
-export type Move = 'in' | 'out' | 'left' | 'right';
+export type Move = 'in' | 'out' | 'left' | 'right' | 'pan' | 'pull';
 
 /** Films still pictures with camera movement and crossfades, inside the browser. */
 export async function film(pictures: { image: ImageBitmap; move: Move }[], tall: boolean, progress: (part: number) => void): Promise<Blob> {
@@ -20,10 +20,10 @@ export async function film(pictures: { image: ImageBitmap; move: Move }[], tall:
   const draw = (i: number, time: number, alpha: number) => {
     const { image, move } = pictures[i];
     const p = Math.min(1, Math.max(0, time / HOLD)), ease = p + (Math.sin(p * Math.PI * 2) / (Math.PI * 2)) * -0.35;
-    const zoom = move === 'in' ? 1.02 + 0.13 * ease : move === 'out' ? 1.15 - 0.13 * ease : 1.12;
+    const zoom = move === 'in' ? 1.02 + 0.13 * ease : move === 'out' ? 1.15 - 0.13 * ease : move === 'pan' ? 1.5 : move === 'pull' ? 1.65 - 0.6 * ease : 1.12;
     const fit = Math.max(w / image.width, h / image.height) * zoom;
     const iw = image.width * fit, ih = image.height * fit;
-    const x = move === 'left' ? ease : move === 'right' ? 1 - ease : 0.5;
+    const x = move === 'left' ? ease : move === 'right' ? 1 - ease : move === 'pan' ? 0.15 + 0.7 * ease : 0.5;
     pen.globalAlpha = alpha;
     pen.drawImage(image, (w - iw) * (1 - x), (h - ih) / 2, iw, ih);
   };

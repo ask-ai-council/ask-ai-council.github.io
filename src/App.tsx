@@ -9,7 +9,7 @@ import {
 import { Auth, NewPassword } from './Auth';
 import { RunView } from './RunView';
 import { MakeView } from './MakeView';
-import { deleteFiles, makeDone, runMake, type Kind, type MakeRun, type Shape } from './make';
+import { deleteFiles, makeDone, meant, runMake, type Kind, type MakeRun, type Shape } from './make';
 import { SettingsPanel } from './SettingsPanel';
 
 export function App() {
@@ -45,7 +45,7 @@ function Council({ email }: { email: string }) {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [kind, setKind] = useState<Kind>('answer');
   const [shape, setShape] = useState<Shape>('wide');
-  const [shots, setShots] = useState(3);
+  const [shots, setShots] = useState(1);
   const [doing, setDoing] = useState('');
   const [question, setQuestion] = useState('');
   const [error, setError] = useState('');
@@ -92,7 +92,7 @@ function Council({ email }: { email: string }) {
     : ready.length < 2 ? 'Connect at least two AIs in Settings to start.'
     : seated.length < 2 ? 'Choose at least two AIs.' : '';
   const about = kind === 'image' ? 'Free. Do not include confidential details: a public service draws it.'
-    : kind === 'video' ? 'Free and silent: AI pictures filmed with camera movement. Takes about a minute.'
+    : kind === 'video' ? `Free and silent: ${shots === 1 ? 'one AI picture filmed from three angles. Takes about 15 seconds.' : `${shots} AI pictures. The free service draws one every 45 seconds, so allow ${shots === 2 ? 'a minute' : 'two minutes'}.`}`
     : kind === 'part' ? 'You get a 3D view and a STEP file that opens in SolidWorks.'
     : pair ? 'ChatGPT writes the prompt and Claude does the work.'
     : mode === 'debate' ? `Everyone answers, then they challenge each other.${judge ? ` ${NAME[judge]} writes the decision.` : ''}`
@@ -131,6 +131,7 @@ function Council({ email }: { email: string }) {
   };
 
   const send = async () => {
+    const made = kind === 'answer' ? meant(question) : kind; // "make me a video of..." typed under Answer
     const q = question.trim();
     if (!q || busy || blocked || !judge) return;
     setError('');
@@ -145,9 +146,10 @@ function Council({ email }: { email: string }) {
         await touch(id);
         setChats((c) => [...c.filter((x) => x.id === id), ...c.filter((x) => x.id !== id)]);
       }
-      const run = await createRun({ conversation_id: id, question: q, mode, members: kind === 'answer' || seated.length ? seated : ready, judge, models: settings.models, kind });
+      const run = await createRun({ conversation_id: id, question: q, mode, members: made === 'answer' || seated.length ? seated : ready, judge, models: settings.models, kind: made });
       setRuns((all) => [...all, run]);
       setQuestion('');
+      setKind(made);
       setTimeout(() => end.current?.scrollIntoView({ block: 'end' }), 30);
       go(run);
     } catch (e) { setError(say(e)); }
@@ -258,7 +260,7 @@ function Council({ email }: { email: string }) {
               )}
               {kind === 'video' && (
                 <div className="modes" role="group" aria-label="Length">
-                  {[2, 3, 4].map((x) => <button key={x} aria-pressed={shots === x} disabled={busy} onClick={() => setShots(x)}>{x} shots</button>)}
+                  {[1, 2, 3].map((x) => <button key={x} aria-pressed={shots === x} disabled={busy} onClick={() => setShots(x)}>{x === 1 ? 'Fast' : `${x} pictures`}</button>)}
                 </div>
               )}
               <span className={blocked ? 'warn' : kind === 'image' || kind === 'video' ? 'price' : ''}>{blocked || about}</span>
