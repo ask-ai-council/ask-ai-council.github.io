@@ -26,8 +26,8 @@ export function RunView({ run, live, running, note, canContinue, onContinue }: {
     <>
       {run.plan && (
         <div className="plan">
-          <p><Who m={run.plan.coordinator} /> {run.plan.lead === run.plan.coordinator ? 'took this on itself.' : <>gave this to <Who m={run.plan.lead} />.</>} {run.plan.reason}</p>
-          <details><summary>Read the task</summary><Prose text={run.plan.brief} /></details>
+          <p><Who m={run.plan.coordinator} /> {run.plan.instead_of ? <>took this on because <Who m={run.plan.instead_of} /> could not.</> : run.plan.lead === run.plan.coordinator ? 'took this on itself.' : <>wrote the prompt for <Who m={run.plan.lead} />.</>} {run.plan.reason}</p>
+          <details><summary>Read the prompt</summary><Prose text={run.plan.brief} /></details>
         </div>
       )}
       <div className={`answers n${authors.length}`}>
@@ -75,7 +75,7 @@ export function RunView({ run, live, running, note, canContinue, onContinue }: {
           {stages.map((s, i) => <li key={s} className={i < at ? 'done' : i === at ? 'now' : ''} aria-current={i === at ? 'step' : undefined}>{LABEL[s]}</li>)}
         </ol>
       )}
-      {!v && running && <p className="deciding pulse" role="status">{live?.stage === 'verdict' ? `${NAME[run.judge]} is writing the answer` : team ? 'The council is working on it' : 'The council is debating'}</p>}
+      {!v && running && <p className="deciding pulse" role="status">{live?.stage === 'verdict' ? `${NAME[run.judge]} is writing the answer` : team ? live?.stage === 'plan' ? `${NAME[live.busy[0] ?? run.members[0]]} is writing the prompt` : live?.stage === 'answer' && run.plan ? `${NAME[run.plan.lead]} is doing the work` : 'The others are checking it' : 'The council is debating'}</p>}
       {v && (
         <section className="verdict" id={`verdict-${run.id}`}>
           <Prose text={v.final_answer} />

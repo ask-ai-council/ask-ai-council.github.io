@@ -8,6 +8,8 @@ import {
 } from './council';
 import { Auth, NewPassword } from './Auth';
 import { RunView } from './RunView';
+import { MakeView } from './MakeView';
+import { PRICE, deleteFiles, makeDone, runMake, type Kind, type MakeRun, type Shape } from './make';
 import { SettingsPanel } from './SettingsPanel';
 
 export function App() {
@@ -28,6 +30,9 @@ export function App() {
 }
 
 const DOING = { plan: 'Assigning the work', answer: 'Writing', challenge: 'Challenging', reply: 'Replying', verdict: 'Deciding' };
+const KINDS: [Kind, string][] = [['answer', 'Answer'], ['image', 'Picture'], ['video', 'Video'], ['part', '3D part']];
+const ASK = { answer: 'Ask', image: 'Make picture', video: 'Make video', part: 'Make part' };
+const HINT = { answer: 'Ask the council a question', image: 'Describe the picture', video: 'Describe the video: the scene, the movement, the sound', part: 'Describe the part with its dimensions in millimetres' };
 const say = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.');
 
 function Council({ email }: { email: string }) {
@@ -38,6 +43,10 @@ function Council({ email }: { email: string }) {
   const [runs, setRuns] = useState<Run[]>([]);
   const [live, setLive] = useState<{ run: string; chat: string; state: Live | null } | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [kind, setKind] = useState<Kind>('answer');
+  const [shape, setShape] = useState<Shape>('wide');
+  const [seconds, setSeconds] = useState(4);
+  const [doing, setDoing] = useState('');
   const [question, setQuestion] = useState('');
   const [error, setError] = useState('');
   const [menu, setMenu] = useState(false);
@@ -74,10 +83,23 @@ function Council({ email }: { email: string }) {
   const seated = settings.members.filter((m) => status?.[m].connected);
   const ready = status ? MEMBERS.filter((m) => status[m].connected) : [];
   const busy = live !== null;
+  // ChatGPT and Claude on their own always work as prompt writer and worker.
+  const pair = seated.length === 2 && seated.includes('chatgpt') && seated.includes('claude');
+  const mode = pair ? 'teamwork' : settings.mode;
   const judge = status && ready.length ? pickJudge(settings.judge, seated, status) : null;
-  const blocked = !status ? '' : ready.length < 2
-    ? 'Connect at least two AIs in Settings to start.'
+  const blocked = !status ? ''
+    : kind === 'image' ? (ready.includes('chatgpt') || ready.includes('gemini') ? '' : 'Pictures need ChatGPT or Gemini. Connect one in Settings.')
+    : kind === 'video' ? (ready.includes('gemini') ? '' : 'Videos need Gemini. Connect it in Settings.')
+    : kind === 'part' ? (ready.length ? '' : 'Connect an AI in Settings to start.')
+    : ready.length < 2 ? 'Connect at least two AIs in Settings to start.'
     : seated.length < 2 ? 'Choose at least two AIs.' : '';
+  const about = kind === 'image' ? `${ready.includes('chatgpt') ? 'ChatGPT' : 'Gemini'} draws it. Each picture uses a few cents of your credit at most.`
+    : kind === 'video' ? `Gemini films it with sound. About $${(seconds * PRICE).toFixed(2)}, charged to your Google account.`
+    : kind === 'part' ? 'You get a 3D view and a STEP file that opens in SolidWorks.'
+    : pair ? 'ChatGPT writes the prompt and Claude does the work.'
+    : mode === 'debate' ? `Everyone answers, then they challenge each other.${judge ? ` ${NAME[judge]} writes the decision.` : ''}`
+    : seated.includes('chatgpt') && seated.includes('claude') ? 'ChatGPT writes the prompt, Claude does the work and the others check it.'
+    : 'One AI is assigned the work and the others review it.';
 
   const go = async (run: Run) => {
     stop.current = false;
@@ -85,6 +107,15 @@ function Council({ email }: { email: string }) {
     setNotes((n) => ({ ...n, [run.id]: '' }));
     let missing: Live['failed'] = {};
     try {
+      if (run.kind && run.kind !== 'answer') {
+        const end = await runMake(run as MakeRun, { shape, seconds }, () => stop.current, (r, text) => {
+          setRuns((all) => all.map((x) => (x.id === r.id ? r : x)));
+          setDoing(text);
+        });
+        setRuns((all) => all.map((x) => (x.id === end.id ? end : x)));
+        if (!makeDone(end)) setNotes((n) => ({ ...n, [run.id]: end.kind === 'video' ? 'Stopped waiting. Google is still making the video: press Continue to fetch it.' : 'Stopped. What was done so far is saved.' }));
+        return;
+      }
       const last = await runCouncil(run, () => stop.current, (r, state) => {
         missing = state.failed;
         setRuns((all) => all.map((x) => (x.id === r.id ? r : x)));
@@ -96,6 +127,7 @@ function Council({ email }: { email: string }) {
     } catch (e) {
       setNotes((n) => ({ ...n, [run.id]: say(e) }));
     } finally {
+      setDoing('');
       setLive(null);
     }
   };
@@ -115,7 +147,7 @@ function Council({ email }: { email: string }) {
         await touch(id);
         setChats((c) => [...c.filter((x) => x.id === id), ...c.filter((x) => x.id !== id)]);
       }
-      const run = await createRun({ conversation_id: id, question: q, mode: settings.mode, members: seated, judge, models: settings.models });
+      const run = await createRun({ conversation_id: id, question: q, mode, members: kind === 'answer' || seated.length ? seated : ready, judge, models: settings.models, kind });
       setRuns((all) => [...all, run]);
       setQuestion('');
       setTimeout(() => end.current?.scrollIntoView({ block: 'end' }), 30);
@@ -125,6 +157,7 @@ function Council({ email }: { email: string }) {
 
   const remove = async (id: string) => {
     try {
+      await deleteFiles(id);
       await deleteConversation(id);
       setChats((c) => c.filter((x) => x.id !== id));
       if (openRef.current === id) show(null);
@@ -174,10 +207,12 @@ function Council({ email }: { email: string }) {
             {!open && (
               <div className="empty">
                 <h2>Put a question to the council</h2>
-                <p>The AIs debate among themselves and you get one answer. You can open the debate whenever you want to see how they got there.</p>
+                <p>The AIs debate among themselves and you get one answer. They can also make a picture, a video, or a 3D part for SolidWorks: choose below the box.</p>
               </div>
             )}
-            {runs.map((r) => (
+            {runs.map((r) => r.kind && r.kind !== 'answer' ? (
+              <MakeView key={r.id} run={r as MakeRun} doing={live?.run === r.id ? doing || 'Starting' : ''} note={notes[r.id]} canContinue={!busy} onContinue={() => go(r)} />
+            ) : (
               <RunView key={r.id} run={r} live={live?.run === r.id ? live.state : null} running={live?.run === r.id}
                 note={notes[r.id]} canContinue={!busy} onContinue={() => go(r)} />
             ))}
@@ -201,23 +236,34 @@ function Council({ email }: { email: string }) {
               })}
             </div>
             <div className="ask">
-              <textarea aria-label="Your question" value={question} maxLength={12000} rows={2}
-                placeholder={settings.mode === 'debate' ? 'Ask the council a question' : 'Describe the work you need done'}
+              <textarea aria-label="Your question" value={question} maxLength={12000} rows={2} placeholder={HINT[kind]}
                 onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (kind !== 'video') send(); } }} />
               {busy
                 ? <button className="send stop" onClick={() => { stop.current = true; }}><Square size={14} fill="currentColor" /> Stop</button>
-                : <button className="send" onClick={send} disabled={!question.trim() || !!blocked || !judge}><ArrowUp size={17} /> Ask</button>}
+                : <button className="send" onClick={send} disabled={!question.trim() || !!blocked || !judge}><ArrowUp size={17} /> {ASK[kind]}</button>}
             </div>
             <div className="under">
-              <div className="modes" role="group" aria-label="How they work">
-                <button aria-pressed={settings.mode === 'debate'} disabled={busy} onClick={() => change({ mode: 'debate' })}>Debate</button>
-                <button aria-pressed={settings.mode === 'teamwork'} disabled={busy} onClick={() => change({ mode: 'teamwork' })}>Teamwork</button>
+              <div className="modes" role="group" aria-label="What to make">
+                {KINDS.map(([k, label]) => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => setKind(k)}>{label}</button>)}
               </div>
-              <span className={blocked ? 'warn' : ''}>
-                {blocked || (settings.mode === 'debate' ? 'Everyone answers, then they challenge each other.' : 'One AI is assigned the work and the others review it.')}
-                {!blocked && judge && ` ${NAME[judge]} writes the decision.`}
-              </span>
+              {kind === 'answer' && !pair && (
+                <div className="modes" role="group" aria-label="How they work">
+                  <button aria-pressed={mode === 'debate'} disabled={busy} onClick={() => change({ mode: 'debate' })}>Debate</button>
+                  <button aria-pressed={mode === 'teamwork'} disabled={busy} onClick={() => change({ mode: 'teamwork' })}>Teamwork</button>
+                </div>
+              )}
+              {(kind === 'image' || kind === 'video') && (
+                <div className="modes" role="group" aria-label="Shape">
+                  {(kind === 'image' ? ['wide', 'square', 'tall'] as Shape[] : ['wide', 'tall'] as Shape[]).map((x) => <button key={x} aria-pressed={shape === x || (kind === 'video' && x === 'wide' && shape === 'square')} disabled={busy} onClick={() => setShape(x)}>{x[0].toUpperCase() + x.slice(1)}</button>)}
+                </div>
+              )}
+              {kind === 'video' && (
+                <div className="modes" role="group" aria-label="Length">
+                  {[4, 8, 15].map((x) => <button key={x} aria-pressed={seconds === x} disabled={busy} onClick={() => setSeconds(x)}>{x} s</button>)}
+                </div>
+              )}
+              <span className={blocked ? 'warn' : kind === 'video' ? 'price' : ''}>{blocked || about}</span>
             </div>
           </div>
         </footer>
