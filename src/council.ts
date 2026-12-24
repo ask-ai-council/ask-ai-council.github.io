@@ -175,8 +175,24 @@ export async function runCouncil(start: Run, stopped: () => boolean, update: (r:
     }
   }
   if (stopped()) return run;
-  show('verdict', [run.judge]);
-  const { verdict } = await call<{ verdict: Verdict }>({ action: 'step', run: run.id, phase: 'verdict' });
+  // If the chosen judge cannot answer (no credit, limit reached), a participant who can takes over.
+  const spoke = (['chatgpt', 'gemini', 'claude', 'groq'] as Member[]).filter((m) => m !== run.judge && run.ac_turns.some((t) => t.member === m));
+  const judges = [run.judge, ...spoke].filter((m, _, all) => !failed[m] || all.every((x) => failed[x]));
+  let verdict: Verdict | null = null;
+  for (const judge of judges) {
+    if (judge !== run.judge) {
+      must(await supabase.from('ac_runs').update({ judge }).eq('id', run.id).select());
+      run = { ...run, judge };
+    }
+    show('verdict', [judge]);
+    try {
+      ({ verdict } = await call<{ verdict: Verdict }>({ action: 'step', run: run.id, phase: 'verdict' }));
+      break;
+    } catch (e) {
+      if (judge === judges[judges.length - 1] || (e instanceof CouncilError && (e.code === 'signed_out' || e.code === 'not_owner'))) throw e;
+      failed[judge] = (e as Error).message;
+    }
+  }
   run = { ...run, verdict };
   show('verdict', []);
   return run;
