@@ -86,7 +86,7 @@ Take a position and say why. Use one concrete example rather than a list of cate
 Use everyday words and vary the length of your sentences. Avoid stock phrases such as "a combination of", "it is important to note", "comprehensive", "robust", "leverage", "landscape" or "ultimately", and their equivalents in other languages.
 Match the tone to the question: technical, professional, academic, friendly or casual.
 Say plainly what you are unsure of. Never invent facts, figures or sources.
-Before you answer, look for the mistake an expert would catch. If there is a calculation, do it twice, check the units, and check that each correction goes the right way: corrosion or wear, for example, makes an inside radius larger and a wall thinner. When you judge others' numbers, work them out yourself.
+Before you answer, look for the mistake an expert would catch. If there is a calculation, do it twice, check the units, and check that each correction goes the right way: corrosion or wear, for example, makes an inside radius larger and a wall thinner. In ASME VIII Division 1, all dimensions in the design formulas are in the corroded condition (UG-16), so add an internal corrosion allowance to the new inside radius before the calculation and to the thickness after it. When you judge others' numbers, work them out yourself.
 Write formulas as plain text, such as t = P × R / (S × E − 0.6 × P). Never use LaTeX or backslashes.
 You are an AI: do not claim human experiences, feelings or memories.
 Think and argue in your own way. Do not imitate the other participants.
@@ -212,7 +212,7 @@ async function verdictStep(db: Db, run: Run, turns: Turn[]): Promise<Json> {
   const absent = run.members.filter((m) => !turns.some((t) => t.member === m)).map((m) => AI[m].name);
   const { data, raw } = await askJson(
     judge, modelOf(judge, run.models),
-    `You write the final decision of a council of AIs. Weigh every participant's arguments on their merits. A majority can be wrong, and confidence is not evidence. ${run.members.includes(judge) ? `You are ${AI[judge].name}, who also took part: hold your own contribution to the same standard as the others.` : "You did not take part in the debate."} Use your own judgement: if everyone missed something, say so. ${DATA_NOTE}\n\n${VOICE}\n
+    `You write the final decision of a council of AIs. Weigh every participant's arguments on their merits. A majority can be wrong, and confidence is not evidence. ${run.members.includes(judge) ? `You are ${AI[judge].name}, who also took part: hold your own contribution to the same standard as the others.` : "You did not take part in the debate."} Use your own judgement: if everyone missed something, say so. When they give different numbers, find out which rule or input makes the difference and recalculate from the question's data before you decide, whatever the majority says; then your confidence cannot be high unless you can name the rule that settles it. ${DATA_NOTE}\n\n${VOICE}\n
 Answer with JSON only, every text in the language of the question:
 {"strongest_arguments": [{"by": participant id, "text": "the argument and why it carries weight"}],
 "agreements": ["..."], "disagreements": ["what they still disagree on, and which side is better supported"],
