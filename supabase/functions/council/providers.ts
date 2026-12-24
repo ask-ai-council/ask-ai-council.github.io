@@ -29,6 +29,7 @@ export class Ask extends Error {
   url: string;
   body: Json;
   wait: number;
+  backup?: Ask; // may be asked as well when this one is slow
   constructor(member: Member, url: string, body: Json, wait: number) {
     super("ask");
     this.member = member;

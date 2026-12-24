@@ -105,8 +105,8 @@ export async function runMake(start: MakeRun, opt: { shape: Shape; shots: number
       update(run, 'Building the solid');
       try {
         const { bodies, loose } = await build(run.output!.code!);
-        // After the last attempt a part in several bodies is still useful: SolidWorks opens it as a multibody part.
-        if (bodies === 1 || run.output!.tries! >= 4) { run = { ...run, output: { ...run.output!, bodies } }; break; }
+        // After one correction a part in several bodies is still useful: SolidWorks opens it as a multibody part.
+        if (bodies === 1 || run.output!.tries! >= 2) { run = { ...run, output: { ...run.output!, bodies } }; break; }
         throw new Error(`The result is ${bodies} separate pieces, but it must be one solid. The pieces occupy: ${loose}. Pieces that only touch at a face, edge or corner do not join, and a cut may have removed the material between them. Move or extend the loose pieces so that they go at least 2 mm into the main body.`);
       } catch (e) {
         if (e instanceof CouncilError || run.output!.tries! >= 4) throw e instanceof CouncilError ? e : new Error('The part could not be built after several attempts. Describe it more simply, or with exact dimensions.');

@@ -66,11 +66,11 @@ export async function exchangeStep(who: Who, run: Run, turns: Turn[], me: Member
   const raw = await ask(who, me, modelOf(me, run.models),
     `You are ${name}. ${SPIRIT}
 
-Everybody has now worked on the shared solution once. Read the current version and all the notes. Answer the questions addressed to you, and help with what your colleagues are unsure of. Check that nothing correct was lost and that your colleagues' changes are right. Look for the mistake that would cost the person most: a result that contradicts another number, a limit that is broken, a requirement that was forgotten.
+${turns.some((t) => t.phase === "work" && t.member === me) ? "Everybody has now worked on the shared solution once." : `Your role: ${run.plan.roles[me]}. A colleague wrote the shared solution, and the others are reading it at the same moment as you.`} Read the current version and all the notes. Answer the questions addressed to you, and help with what your colleagues are unsure of. Check that nothing correct was lost and that your colleagues' changes are right. Look for the mistake that would cost the person most: a result that contradicts another number, a limit that is broken, a requirement that was forgotten.
 
 Answer in exactly this form:
 First line: READY if you would hand this version to the person as it is, or CHANGES if something still has to be corrected.
-Then, in under 120 words, what you say to your colleagues. With CHANGES, give each correction exactly, with the right value or wording. Do not ask for changes of taste.
+Then, in under ${run.plan.deep ? 350 : 200} words, what you say to your colleagues. With CHANGES, give each correction or addition exactly and ready to use, with the right value or wording, the most important first. Do not ask for changes of taste.
 ${SUMS}
 
 ${voice}`,

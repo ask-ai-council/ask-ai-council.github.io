@@ -1,6 +1,7 @@
 // Pictures, videos and 3D parts.
 
-import { ALL, ask, Fail, info, isMember, keyOf, modelOf, type Json, type Member, type Who } from "./providers.ts";
+import { SERVICES } from "./services.ts";
+import { ALL, Ask, ask, Fail, info, isMember, keyOf, modelOf, type Json, type Member, type Who } from "./providers.ts";
 import { rank } from "./router.ts";
 
 export type Tools = {
@@ -96,6 +97,9 @@ return part;`;
 /** Tries each AI in turn, so one without credit does not stop the work. */
 async function firstAble(who: Who, run: Run, order: Member[], system: string, user: string, ok: (s: string) => boolean): Promise<{ by: Member; text: string; skipped: Json[] }> {
   const able = (run.members.length ? [...new Set([...order, ...ALL, ...run.members])].filter((m) => run.members.includes(m)) : order.slice(0, 5)).filter((m) => isMember(m) && keyOf(who, m));
+  // Whoever has already answered in the visitor's browser goes first.
+  const has = (m: Member) => Number(who.given.some((x) => x.member === m && typeof x.text === "string"));
+  able.sort((a, b) => has(b) - has(a));
   const skipped: Json[] = [];
   for (const m of able) {
     try {
@@ -103,6 +107,15 @@ async function firstAble(who: Who, run: Run, order: Member[], system: string, us
       if (ok(text)) return { by: m, text, skipped };
       skipped.push({ member: m, why: `${info(m).name} did not return a usable result.` });
     } catch (e) {
+      if (e instanceof Ask) { // name a second one, so a slow AI costs seconds instead of a minute
+        for (const n of able.slice(able.indexOf(m) + 1)) {
+          if (SERVICES[info(n).service].how !== "browser" || who.given.some((x) => x.member === n)) continue;
+          const other = await ask({ ...who, log: async () => {} }, n, modelOf(n, run.models), system, user).catch((x) => x);
+          if (other instanceof Ask) e.backup = other;
+          break;
+        }
+        throw e;
+      }
       if (!(e instanceof Fail)) throw e;
       skipped.push({ member: m, why: e.message });
     }

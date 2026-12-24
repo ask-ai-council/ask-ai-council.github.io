@@ -45,21 +45,22 @@ function TeamView({ run, live, running, note, canContinue, onContinue }: Props) 
   const doing = !plan ? 'Choosing the right AIs' : solo ? `${nameOf(team[0])} is answering`
     : live?.stage === 'check' ? 'A second AI is checking the result, and the numbers are calculated again'
     : live?.stage === 'verdict' ? 'The coordinator is finishing the answer' : live?.stage === 'exchange' ? 'The team is checking the result together' : live?.busy[0] ? `${nameOf(live.busy[0])} is ${work.length ? 'improving the shared solution' : 'writing the first version'}` : 'The team is working';
+  const hands = [...new Set([...work, ...talk].map((t) => t.member))];
   const sums = [...talk.flatMap((t) => t.content.sums ?? []), ...(v?.checked?.sums ?? [])], wrong = sums.filter((x) => !x.ok).length;
   const copy = () => navigator.clipboard.writeText(v!.final_answer).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800); });
   return (
     <article className="run">
       <h2 className="question">{run.question}</h2>
-      {!v && running && <p className="deciding pulse" role="status">{doing}</p>}
+      {running && <p className="deciding pulse" role="status">{v ? 'You can read the answer now. A second AI is still checking it, and corrections will appear here' : doing}</p>}
       {!v && !solo && team.length > 0 && (
         <ol className="team" aria-label="The team">
-          {team.map((m) => <li key={m} style={hue(m)} className={busy(m) ? 'now' : turnOf(run, m, 'work') ? 'done' : ''}><Who m={m} /><span>{plan!.roles[m]}</span><small>{state(m)}</small></li>)}
+          {team.map((m) => <li key={m} style={hue(m)} className={busy(m) ? 'now' : turnOf(run, m, 'work') || turnOf(run, m, 'exchange') ? 'done' : ''}><Who m={m} /><span>{plan!.roles[m]}</span><small>{state(m)}</small></li>)}
         </ol>
       )}
       {v && (
         <section className="verdict" id={`verdict-${run.id}`}>
           <Final text={v.final_answer} />
-          <footer><span>{v.single || work.length < 2 ? `Answered by ${nameOf(v.single ?? work[0]?.member ?? run.judge!)}` : `Made together by ${work.map((t) => nameOf(t.member)).join(', ').replace(/, ([^,]*)$/, ' and $1')}`}{sums.length > 0 && `. ${sums.length} calculation${sums.length > 1 ? 's' : ''} done again${wrong ? `, ${wrong} sent back for correction` : ', all correct'}`}{v.checked && !v.checked.ok && !v.checked.fixed && '. The last check found points that are not corrected yet: see the teamwork'}</span><button className="text" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button></footer>
+          <footer><span>{v.single || hands.length < 2 ? `Answered by ${nameOf(v.single ?? hands[0] ?? run.judge!)}` : `Made together by ${hands.map(nameOf).join(', ').replace(/, ([^,]*)$/, ' and $1')}`}{sums.length > 0 && `. ${sums.length} calculation${sums.length > 1 ? 's' : ''} done again${wrong ? `, ${wrong} sent back for correction` : ', all correct'}`}{v.checked && !v.checked.ok && !v.checked.fixed && '. The last check found points that are not corrected yet: see the teamwork'}</span><button className="text" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button></footer>
         </section>
       )}
       {note && <p className="note" role="status">{note}</p>}
@@ -75,7 +76,7 @@ function TeamView({ run, live, running, note, canContinue, onContinue }: Props) 
               {t.content.solution ? <details><summary>Read version {work.slice(0, i + 1).filter((x) => x.content.solution).length} of the solution</summary><Final text={t.content.solution} /></details> : <p className="quiet">Left the solution as it was.</p>}
             </section>
           ))}
-          {talk.length > 0 && <h3>Then they checked it together</h3>}
+          {talk.length > 0 && <h3>Then the others checked it</h3>}
           {talk.map((t) => (
             <section key={t.member} className="share" style={hue(t.member)}>
               <p className="to"><Who m={t.member} /> {t.content.ready ? 'is happy with it' : 'asks for corrections'}</p>

@@ -439,7 +439,7 @@ Deno.serve(async (req: Request) => {
   try {
     return reply(await handle(req));
   } catch (e) {
-    if (e instanceof Ask) return reply({ ask: { member: e.member, url: e.url, body: e.body, wait: e.wait } });
+    if (e instanceof Ask) return reply({ ask: { member: e.member, url: e.url, body: e.body, wait: e.wait, ...(e.backup ? { backup: { member: e.backup.member, url: e.backup.url, body: e.backup.body, wait: e.backup.wait } } : {}) } });
     if (e instanceof Fail) return reply({ error: { code: e.code, message: e.message } }, e.status);
     console.error("council: unexpected", e instanceof Error ? e.name : "error");
     return reply({ error: { code: "unknown", message: "Something went wrong on the server. Try again." } }, 500);

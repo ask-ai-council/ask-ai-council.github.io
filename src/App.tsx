@@ -112,7 +112,7 @@ function Council({ email }: { email: string }) {
   const about = kind === 'image' ? 'Free. Do not include confidential details: a public service draws it.'
     : kind === 'video' ? `Free and silent: ${shots === 1 ? 'one AI picture filmed from three angles. Takes about 15 seconds.' : `${shots} AI pictures. The free service draws one every 45 seconds, so allow ${shots === 2 ? 'a minute' : 'two minutes'}.`}`
     : kind === 'part' ? 'You get a 3D view and a STEP file that opens in SolidWorks.'
-    : auto && settings.deep ? 'Three AIs plan, write and check the work, and the numbers are calculated again. Takes a few minutes.'
+    : auto && settings.deep ? 'One AI writes, two others correct it, and the numbers are calculated again. Takes one to three minutes.'
     : auto ? 'The best AI for the task, or a team for harder work.'
     : mode === 'team' ? 'They improve one shared solution together, each in its own role.'
     : `Everyone answers, then they challenge each other.${judge ? ` ${nameOf(judge)} writes the decision.` : ''}`;
@@ -154,6 +154,17 @@ function Council({ email }: { email: string }) {
       check(); // shows what is left at each provider
     }
   };
+
+  // Keeps the phone's screen on while the AIs work, because a dark screen pauses them.
+  const atWork = live !== null;
+  useEffect(() => {
+    if (!atWork || !('wakeLock' in navigator)) return;
+    let lock: WakeLockSentinel | null = null, ended = false;
+    const hold = () => { if (!document.hidden) navigator.wakeLock.request('screen').then((x) => { if (ended) x.release(); else lock = x; }).catch(() => {}); };
+    hold();
+    document.addEventListener('visibilitychange', hold);
+    return () => { ended = true; document.removeEventListener('visibilitychange', hold); lock?.release().catch(() => {}); };
+  }, [atWork]);
 
   const send = async () => {
     const made = kind === 'answer' ? meant(question) : kind; // "make me a video of..." typed under Answer
@@ -304,7 +315,7 @@ function Council({ email }: { email: string }) {
                   {[1, 2, 3].map((x) => <button key={x} aria-pressed={shots === x} disabled={busy} onClick={() => setShots(x)}>{x === 1 ? 'Fast' : `${x} pictures`}</button>)}
                 </div>
               )}
-              <span className={blocked ? 'warn' : kind === 'image' || kind === 'video' ? 'price' : ''}>{blocked || about}</span>
+              <span className={blocked ? 'warn' : kind === 'image' || kind === 'video' ? 'price' : ''}>{busy ? 'Keep this page on the screen while they work. If you leave it, a phone pauses them.' : blocked || about}</span>
             </div>
           </div>
         </footer>

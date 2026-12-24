@@ -115,7 +115,7 @@ const must = <T,>(r: { data: T | null; error: { message: string } | null }): T =
 // ---------- calls made here, in the visitor's own browser ----------
 // These services count requests for each visitor, so the call has to leave from the visitor's own connection.
 
-interface Asked { member: Member; url: string; body: { model: string; messages: { role: string; content: string }[]; max_tokens?: number }; wait?: number }
+interface Asked { member: Member; url: string; body: { model: string; messages: { role: string; content: string }[]; max_tokens?: number }; wait?: number; backup?: Asked }
 interface Given { member: Member; text?: string; tokens?: number; ms?: number; cut?: boolean; status?: number; detail?: string; wait?: number }
 const HERE = Object.keys(SERVICES).filter((s) => SERVICES[s].how === 'browser' && s !== 'puter');
 let puterKey = ''; // remembers, for this person on this device, that Puter is connected
@@ -159,6 +159,30 @@ async function runHere({ member, url, body, wait = 75000 }: Asked): Promise<Give
   }
 }
 
+/** Phones pause a page that is not on the screen. Then a late answer is not the AI's fault, so it is asked once more. */
+const onScreen = () => (document.hidden ? new Promise<void>((yes) => { const f = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', f); yes(); } }; document.addEventListener('visibilitychange', f); }) : Promise.resolve());
+async function askHere(asked: Asked): Promise<Given> {
+  let away = document.hidden;
+  const f = () => { away = true; };
+  document.addEventListener('visibilitychange', f);
+  try {
+    const got = await runHere(asked);
+    if (got.text || !away) return got;
+    await onScreen();
+    return await runHere(asked);
+  } finally { document.removeEventListener('visibilitychange', f); }
+}
+/** The first good answer counts. A second AI starts when the first one fails or is still silent after 20 seconds. */
+async function fastest(asked: Asked): Promise<Given[]> {
+  if (!asked.backup) return [await askHere(asked)];
+  const first = askHere(asked);
+  const early = await Promise.race([first, new Promise<null>((yes) => setTimeout(() => yes(null), 20000))]);
+  if (early?.text) return [early];
+  const second = askHere(asked.backup);
+  const one = await Promise.race([first.then((x) => (x.text ? x : second)), second.then((x) => (x.text ? x : first))]);
+  return one.text ? [...(early ? [early] : []), one] : [await first, await second];
+}
+
 export async function call<T>(body: Record<string, unknown>, tries = 0, given: Given[] = []): Promise<T> {
   const { data } = await supabase.auth.getSession();
   if (!data.session) throw new CouncilError('signed_out', 'Your session has expired. Sign in again.');
@@ -177,7 +201,7 @@ export async function call<T>(body: Record<string, unknown>, tries = 0, given: G
   const out = await res.json().catch(() => null);
   if (!res.ok || !out) throw new CouncilError(out?.error?.code ?? 'unknown', out?.error?.message ?? `The council server returned an error (${res.status}).`);
   // The server prepared a question for an AI that this browser has to call itself.
-  if (out.ask && given.length < 8) return call<T>(body, 0, [...given, await runHere(out.ask as Asked)]);
+  if (out.ask && given.length < 8) return call<T>(body, 0, [...given, ...await fastest(out.ask as Asked)]);
   return out as T;
 }
 
@@ -285,6 +309,8 @@ async function runTeam(start: Run, stopped: () => boolean, update: (r: Run, live
   for (let changes = 0; ;) {
     if (stopped()) return run;
     const { chosen } = run.plan as Choice;
+    // Automatic is quick: the strongest AI writes, then the others correct it at the same time.
+    if (run.mode === 'auto' && worked().length) break;
     const phase = chosen.length > 1 || run.mode === 'team' || worked().some((t) => t.phase === 'work') ? 'work' : 'answer';
     const member = chosen.find((m) => !failed[m] && !turnOf(run, m, phase));
     if (!member) break;
@@ -301,7 +327,8 @@ async function runTeam(start: Run, stopped: () => boolean, update: (r: Run, live
   if (!worked().length) throw new Error([...new Set(Object.values(failed))].slice(-2).join(' ') || 'No AI could answer. Press Continue to try again.');
   // The last one to work has just read everything, so the others speak now.
   const hands = run.ac_turns.filter((t) => t.phase === 'work').map((t) => t.member);
-  const busy = hands.slice(0, -1).filter((m) => !turnOf(run, m, 'exchange'));
+  const readers = run.mode !== 'auto' ? hands.slice(0, -1) : hands.length ? (run.plan as Choice).chosen.filter((m) => m !== hands[hands.length - 1]) : [];
+  const busy = readers.filter((m) => !turnOf(run, m, 'exchange'));
   if (busy.length) {
     if (stopped()) return run;
     show('exchange', busy);
@@ -314,7 +341,9 @@ async function runTeam(start: Run, stopped: () => boolean, update: (r: Run, live
   if (stopped()) return run;
   if (run.mode === 'auto') for (const m of Object.keys(failed)) delete failed[m]; // already replaced
   const done = await decide(run, failed, show);
-  if (!(run.plan as Choice).deep || done.verdict?.checked) return done;
+  // When the others found nothing to change, it has already been checked and calculated.
+  if (!(run.plan as Choice).deep || !done.verdict || done.verdict.checked || (done.verdict.agreed && run.ac_turns.some((t) => t.phase === 'exchange'))) return done;
+  run = done; // the answer can be read while it is checked
   // A big task gets one more look, and the numbers are calculated again, before the person sees it.
   const lost: Member[] = [];
   for (let tries = 0; tries < 2 && !stopped(); tries++) {
