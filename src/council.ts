@@ -5,11 +5,12 @@ const URL = import.meta.env.VITE_SUPABASE_URL as string;
 const KEY = import.meta.env.VITE_SUPABASE_KEY as string;
 export const supabase = createClient(URL, KEY);
 
-export type Member = 'chatgpt' | 'claude' | 'gemini' | 'groq';
+export type Member = 'chatgpt' | 'claude' | 'gemini' | 'groq' | 'qwen' | 'deepseek' | 'glm' | 'kimi' | 'minimax';
 export type Phase = 'answer' | 'challenge' | 'reply';
-export const MEMBERS: Member[] = ['chatgpt', 'claude', 'gemini', 'groq'];
-export const NAME: Record<Member, string> = { chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', groq: 'Groq' };
-export const MAKER: Record<Member, string> = { chatgpt: 'OpenAI', claude: 'Anthropic', gemini: 'Google', groq: 'Groq' };
+export const MEMBERS: Member[] = ['chatgpt', 'claude', 'gemini', 'groq', 'qwen', 'deepseek', 'glm', 'kimi', 'minimax'];
+export const SEATS = 6; // more than this makes a debate long and repetitive
+export const NAME: Record<Member, string> = { chatgpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', groq: 'Groq', qwen: 'Qwen', deepseek: 'DeepSeek', glm: 'GLM', kimi: 'Kimi', minimax: 'MiniMax' };
+export const MAKER: Record<Member, string> = { chatgpt: 'OpenAI', claude: 'Anthropic', gemini: 'Google', groq: 'Groq', qwen: 'Alibaba, through Groq', deepseek: 'DeepSeek, through NVIDIA', glm: 'Z.ai, through NVIDIA', kimi: 'Moonshot, through NVIDIA', minimax: 'MiniMax, through NVIDIA' };
 
 export interface Conversation { id: string; title: string; updated_at: string }
 export interface Plan { coordinator: Member; lead: Member; reason: string; brief: string; instead_of?: Member }
@@ -55,7 +56,7 @@ export interface Settings {
   models: Partial<Record<Member, string>>;
 }
 export type Status = Record<Member, { connected: boolean; model: string; secret: string }>;
-export const DEFAULTS: Settings = { members: MEMBERS, mode: 'debate', judge: 'auto', models: {} };
+export const DEFAULTS: Settings = { members: ['chatgpt', 'claude', 'gemini', 'groq', 'qwen'], mode: 'debate', judge: 'auto', models: {} };
 
 export class CouncilError extends Error {
   code: string;
@@ -112,9 +113,9 @@ export const saveSettings = async (data: Settings) => {
 /** Prefer a judge that is not debating. Groq comes last: its free plan is too small for a long debate. */
 export function pickJudge(choice: Settings['judge'], members: Member[], status: Status): Member {
   if (choice !== 'auto' && status[choice].connected) return choice;
-  const order: Member[] = ['claude', 'chatgpt', 'gemini', 'groq'];
+  const order: Member[] = ['claude', 'chatgpt', 'gemini', 'kimi', 'deepseek', 'glm', 'minimax', 'qwen', 'groq'];
   const ready = order.filter((m) => status[m].connected);
-  return ready.find((m) => !members.includes(m) && m !== 'groq') ?? ready[0] ?? 'gemini';
+  return ready.find((m) => !members.includes(m) && ['claude', 'chatgpt', 'gemini'].includes(m)) ?? ready[0] ?? 'gemini';
 }
 
 // ---------- running a debate ----------
@@ -186,7 +187,7 @@ export async function runCouncil(start: Run, stopped: () => boolean, update: (r:
   }
   if (stopped()) return run;
   // If the chosen judge cannot answer (no credit, limit reached), a participant who can takes over.
-  const spoke = (['chatgpt', 'gemini', 'claude', 'groq'] as Member[]).filter((m) => m !== run.judge && run.ac_turns.some((t) => t.member === m));
+  const spoke = (['chatgpt', 'gemini', 'claude', 'kimi', 'deepseek', 'glm', 'minimax', 'qwen', 'groq'] as Member[]).filter((m) => m !== run.judge && run.ac_turns.some((t) => t.member === m));
   const judges = [run.judge, ...spoke].filter((m, _, all) => !failed[m] || all.every((x) => failed[x]));
   let verdict: Verdict | null = null;
   for (const judge of judges) {
