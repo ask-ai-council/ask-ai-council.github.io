@@ -19,6 +19,7 @@ export type Who = {
   left?: number | null; // free OpenRouter requests left today
   quick?: boolean; // another AI can take over, so do not wait for a busy one
   long?: boolean; // this step may produce a long text
+  deep?: boolean; // a big task: thinking time matters more than speed
   cut?: boolean; // set when the last reply was cut off at the provider's length limit
   log: (line: Json) => Promise<void>;
 };
@@ -27,11 +28,13 @@ export class Ask extends Error {
   member: Member;
   url: string;
   body: Json;
-  constructor(member: Member, url: string, body: Json) {
+  wait: number;
+  constructor(member: Member, url: string, body: Json, wait: number) {
     super("ask");
     this.member = member;
     this.url = url;
     this.body = body;
+    this.wait = wait;
   }
 }
 
@@ -266,7 +269,7 @@ async function send(who: Who, m: Member, model: string, system: string, user: st
     };
   }
 
-  if (local) throw new Ask(m, url, body);
+  if (local) throw new Ask(m, url, body, who.deep ? 110000 : 75000);
 
   // Google's free servers are sometimes busy or hang: then use its older model instead of waiting.
   const lite = service === "gemini" && model.includes("flash-lite") && model !== SPARE;
@@ -281,7 +284,7 @@ async function send(who: Who, m: Member, model: string, system: string, user: st
         method: "POST",
         headers: { "Content-Type": "application/json", ...headers },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(Math.max(5000, Math.min(lite && attempt === 1 ? (who.long ? 30000 : 15000) : who.quick ? (who.long ? 60000 : 40000) : who.long ? 95000 : 60000, deadline - Date.now()))),
+        signal: AbortSignal.timeout(Math.max(5000, Math.min(lite && attempt === 1 ? (who.long ? 30000 : 15000) : who.quick ? (who.deep ? 95000 : who.long ? 60000 : 40000) : who.long ? 95000 : 60000, deadline - Date.now()))),
       });
     } catch {
       if (lite && attempt === 1) {

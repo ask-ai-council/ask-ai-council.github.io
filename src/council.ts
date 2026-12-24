@@ -34,7 +34,9 @@ export const hue = (m: Member) => {
 export interface Conversation { id: string; title: string; updated_at: string }
 export interface Plan { coordinator: Member; lead: Member; reason: string; brief: string; instead_of?: Member; roles?: undefined }
 /** The team for a task: who does what, in the order of work. */
-export interface Choice { auto: boolean; task: string; reason: string; chosen: Member[]; tried: Member[]; roles: Record<Member, string> }
+export interface Choice { auto: boolean; task: string; reason: string; chosen: Member[]; tried: Member[]; roles: Record<Member, string>; deep?: boolean }
+/** One calculation from an answer, done again by the server. */
+export interface Sum { what: string; expr: string; said: string; got: string; ok: boolean }
 export interface Verdict {
   final_answer: string;
   strongest_arguments: { by: Member | null; text: string }[];
@@ -47,6 +49,7 @@ export interface Verdict {
   model: string;
   single?: Member;
   agreed?: boolean; // everybody was satisfied with the shared solution
+  checked?: { by: Member; ok: boolean; text: string; sums?: Sum[]; fixed?: boolean }; // the last look at a big task
   combined?: boolean; // the coordinator worked in the last corrections
 }
 export interface Turn {
@@ -61,6 +64,7 @@ export interface Turn {
     role?: string;
     solution?: string;
     ready?: boolean;
+    sums?: Sum[];
   };
 }
 export interface Run {
@@ -78,6 +82,7 @@ export interface Run {
 }
 export interface Settings {
   members: Member[];
+  deep: boolean; // Automatic works on every question as a big task
   spend: boolean; // Automatic may use services that cost the person credit
   auto: boolean; // the site chooses the AIs for each question
   mode: 'team' | 'debate' | 'teamwork';
@@ -95,7 +100,7 @@ export interface Overview {
   openrouter: { broken: boolean; quota: { left: number; limit: number } | null } | null;
   members: { id: Member; name: string; service: string; model: string; connected: boolean; state: 'works' | 'untested' | 'resting' | 'failed'; why: string | null; until: string | null; ms: number | null; secret?: string }[];
 }
-export const DEFAULTS: Settings = { members: ['chatgpt', 'claude', 'gemini', 'groq', 'qwen'], spend: false, auto: true, mode: 'team', judge: 'auto', models: {} };
+export const DEFAULTS: Settings = { members: ['chatgpt', 'claude', 'gemini', 'groq', 'qwen'], deep: false, spend: false, auto: true, mode: 'team', judge: 'auto', models: {} };
 
 export class CouncilError extends Error {
   code: string;
@@ -110,7 +115,7 @@ const must = <T,>(r: { data: T | null; error: { message: string } | null }): T =
 // ---------- calls made here, in the visitor's own browser ----------
 // These services count requests for each visitor, so the call has to leave from the visitor's own connection.
 
-interface Asked { member: Member; url: string; body: { model: string; messages: { role: string; content: string }[]; max_tokens?: number } }
+interface Asked { member: Member; url: string; body: { model: string; messages: { role: string; content: string }[]; max_tokens?: number }; wait?: number }
 interface Given { member: Member; text?: string; tokens?: number; ms?: number; cut?: boolean; status?: number; detail?: string; wait?: number }
 const HERE = Object.keys(SERVICES).filter((s) => SERVICES[s].how === 'browser' && s !== 'puter');
 let puterKey = ''; // remembers, for this person on this device, that Puter is connected
@@ -131,16 +136,16 @@ export async function connectPuter() {
 export async function leavePuter() { markPuter(false); (await loadPuter()).auth.signOut(); }
 
 const words = (c: unknown): string => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => (typeof x?.text === 'string' ? x.text : '')).join('') : '');
-async function runHere({ member, url, body }: Asked): Promise<Given> {
+async function runHere({ member, url, body, wait = 75000 }: Asked): Promise<Given> {
   const from = Date.now(), service = serviceOf(member);
-  const late = new Promise<never>((_, no) => setTimeout(() => no(Object.assign(new Error('late'), { late: true })), 75000));
+  const late = new Promise<never>((_, no) => setTimeout(() => no(Object.assign(new Error('late'), { late: true })), wait));
   try {
     if (service === 'puter') {
       const r = await Promise.race([loadPuter().then((p) => p.ai.chat(body.messages, { model: body.model })), late]);
       return { member, text: words(r?.message?.content), ms: Date.now() - from, cut: r?.finish_reason === 'length' };
     }
     if (!HERE.includes(service) || !url.startsWith(`${SERVICES[service].base}/`)) throw new Error('unknown address');
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'omit', referrerPolicy: 'origin', signal: AbortSignal.timeout(75000) });
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'omit', referrerPolicy: 'origin', signal: AbortSignal.timeout(wait) });
     const data = await res.json().catch(() => null);
     const wrong = data?.error ?? data?.choices?.[0]?.error;
     if (!res.ok || wrong) return { member, status: res.ok ? Number(wrong?.code) || 502 : res.status, detail: JSON.stringify(wrong ?? data ?? '').slice(0, 1500), wait: Number(res.headers.get('retry-after')) || undefined };
@@ -238,7 +243,7 @@ export function pickJudge(choice: Settings['judge'], members: Member[], ready: M
 
 // ---------- running a debate ----------
 
-export type Stage = 'plan' | Phase | 'verdict';
+export type Stage = 'plan' | Phase | 'verdict' | 'check';
 export const stagesOf = (r: Run): Stage[] => (r.mode === 'auto' || r.mode === 'team' ? ['work', 'exchange', 'verdict'] : r.mode === 'teamwork' ? ['plan', 'answer', 'challenge', 'reply', 'verdict'] : ['answer', 'challenge', 'reply', 'verdict']);
 export const challengesTo = (r: Run, m: Member) =>
   r.ac_turns.flatMap((t) => (t.content.challenges ?? []).filter((c) => c.to === m).map((c) => ({ from: t.member, text: c.text })));
@@ -308,7 +313,26 @@ async function runTeam(start: Run, stopped: () => boolean, update: (r: Run, live
   }
   if (stopped()) return run;
   if (run.mode === 'auto') for (const m of Object.keys(failed)) delete failed[m]; // already replaced
-  return decide(run, failed, show);
+  const done = await decide(run, failed, show);
+  if (!(run.plan as Choice).deep || done.verdict?.checked) return done;
+  // A big task gets one more look, and the numbers are calculated again, before the person sees it.
+  const lost: Member[] = [];
+  for (let tries = 0; tries < 2 && !stopped(); tries++) {
+    show('check', []);
+    try {
+      let { verdict } = await call<{ verdict: Verdict }>({ action: 'step', run: run.id, phase: 'verify', failed: lost });
+      if (!verdict.checked!.ok && !stopped()) {
+        show('verdict', [done.judge!]);
+        try { ({ verdict } = await call<{ verdict: Verdict }>({ action: 'step', run: run.id, phase: 'repair' })); } catch (e) { if (fatal(e)) throw e; }
+      }
+      return { ...done, verdict };
+    } catch (e) {
+      if (fatal(e)) return done; // the answer itself is complete
+      const next = (run.plan as Choice).chosen.find((m) => m !== done.judge && !lost.includes(m));
+      if (next) lost.push(next); else break;
+    }
+  }
+  return done;
 }
 
 /**

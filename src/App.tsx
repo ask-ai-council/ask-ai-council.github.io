@@ -33,7 +33,7 @@ export function App() {
   return <Council key={session.user.id} email={session.user.email ?? ''} />;
 }
 
-const DOING = { plan: 'Assigning the work', answer: 'Writing', work: 'Working', exchange: 'Checking', challenge: 'Challenging', reply: 'Replying', verdict: 'Deciding' };
+const DOING = { plan: 'Assigning the work', answer: 'Writing', work: 'Working', exchange: 'Checking', challenge: 'Challenging', reply: 'Replying', verdict: 'Deciding', check: 'Checking' };
 const KINDS: [Kind, string][] = [['answer', 'Answer'], ['image', 'Picture'], ['video', 'Video'], ['part', '3D part']];
 const ASK = { answer: 'Ask', image: 'Make picture', video: 'Make video', part: 'Make part' };
 const HINT = { answer: 'Ask anything', image: 'Describe the picture', video: 'Describe the video: the subject and what happens', part: 'Describe the part with its dimensions in millimetres' };
@@ -112,11 +112,12 @@ function Council({ email }: { email: string }) {
   const about = kind === 'image' ? 'Free. Do not include confidential details: a public service draws it.'
     : kind === 'video' ? `Free and silent: ${shots === 1 ? 'one AI picture filmed from three angles. Takes about 15 seconds.' : `${shots} AI pictures. The free service draws one every 45 seconds, so allow ${shots === 2 ? 'a minute' : 'two minutes'}.`}`
     : kind === 'part' ? 'You get a 3D view and a STEP file that opens in SolidWorks.'
-    : auto ? 'The best AI for the task, or a team of two or three for harder work.'
+    : auto && settings.deep ? 'Three AIs plan, write and check the work, and the numbers are calculated again. Takes a few minutes.'
+    : auto ? 'The best AI for the task, or a team for harder work.'
     : mode === 'team' ? 'They improve one shared solution together, each in its own role.'
     : `Everyone answers, then they challenge each other.${judge ? ` ${nameOf(judge)} writes the decision.` : ''}`;
-  const work = (next: 'auto' | 'team' | 'debate') => {
-    if (next === 'auto') return change({ auto: true });
+  const work = (next: 'auto' | 'deep' | 'team' | 'debate') => {
+    if (next === 'auto' || next === 'deep') return change({ auto: true, deep: next === 'deep' });
     const start = seated.length >= 2 ? settings.members : over?.suggested ?? [];
     change({ auto: false, mode: next, members: start });
   };
@@ -170,7 +171,7 @@ function Council({ email }: { email: string }) {
         await touch(id);
         setChats((c) => [...c.filter((x) => x.id === id), ...c.filter((x) => x.id !== id)]);
       }
-      const run = await createRun({ conversation_id: id, question: q, mode, members: auto ? [] : seated.length ? seated.slice(0, SEATS) : ready.slice(0, SEATS), judge, models: settings.models, kind: made });
+      const run = await createRun({ conversation_id: id, question: q, mode, members: auto ? [] : seated.length ? seated.slice(0, SEATS) : ready.slice(0, SEATS), judge, models: auto && settings.deep ? { ...settings.models, deep: '1' } : settings.models, kind: made });
       setRuns((all) => [...all, run]);
       setQuestion('');
       setKind(made);
@@ -290,7 +291,7 @@ function Council({ email }: { email: string }) {
               </div>
               {kind === 'answer' && (
                 <div className="modes" role="group" aria-label="How they work">
-                  {([['auto', 'Automatic'], ['team', 'My team'], ['debate', 'Debate']] as const).map(([k, label]) => <button key={k} aria-pressed={mode === k} disabled={busy} onClick={() => work(k)}>{label}</button>)}
+                  {([['auto', 'Automatic'], ['deep', 'Deep'], ['team', 'My team'], ['debate', 'Debate']] as const).map(([k, label]) => <button key={k} aria-pressed={(auto ? settings.deep ? 'deep' : 'auto' : mode) === k} disabled={busy} onClick={() => work(k)}>{label}</button>)}
                 </div>
               )}
               {(kind === 'image' || kind === 'video') && (

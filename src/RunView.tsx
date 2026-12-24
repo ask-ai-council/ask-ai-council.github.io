@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import Markdown from 'react-markdown';
 import gfm from 'remark-gfm';
-import { challengesTo, hue, nameOf, stagesOf, turnOf, type Choice, type Live, type Member, type Plan, type Run, type Stage } from './council';
+import { challengesTo, hue, nameOf, stagesOf, turnOf, type Choice, type Live, type Member, type Plan, type Run, type Stage, type Sum } from './council';
 
 /** A finished web page in an answer can be opened and saved. The frame is isolated: the page cannot reach this site or the account. */
 const pageIn = (text: string) => text.match(/```html?\s*\n([\s\S]*?<\/html>)\s*```/i)?.[1] ?? text.match(/^\s*(<!doctype html[\s\S]*<\/html>)/i)?.[1] ?? null;
@@ -22,7 +22,9 @@ const Final = ({ text }: { text: string }) => {
 };
 const Prose = ({ text }: { text: string }) => <div className="prose"><Markdown remarkPlugins={[gfm]}>{text}</Markdown></div>;
 const Who = ({ m }: { m: Member }) => <b className="who" style={hue(m)}>{nameOf(m)}</b>;
-const LABEL: Record<Stage, string> = { plan: 'Assignment', answer: 'Answers', challenge: 'Challenges', reply: 'Replies', verdict: 'Decision', work: 'Work', exchange: 'Exchange' };
+const LABEL: Record<Stage, string> = { plan: 'Assignment', answer: 'Answers', challenge: 'Challenges', reply: 'Replies', verdict: 'Decision', work: 'Work', exchange: 'Exchange', check: 'Check' };
+/** What the server calculated again. */
+const Sums = ({ sums }: { sums?: Sum[] }) => (sums?.length ? <ul className="sums">{sums.map((x, i) => <li key={i} className={x.ok ? '' : 'wrong'}><span>{x.what}: {x.expr}</span><b>{x.got}</b>{!x.ok && <em>the text said {x.said}</em>}</li>)}</ul> : null);
 const POSITION = { held: 'stands by it', revised: 'corrects it', withdrawn: 'withdraws it' };
 const SURE = { high: 'High confidence', medium: 'Moderate confidence', low: 'Low confidence' };
 
@@ -41,7 +43,9 @@ function TeamView({ run, live, running, note, canContinue, onContinue }: Props) 
     busy(m) ? live!.stage === 'exchange' ? 'Checking with the team' : live!.stage === 'verdict' ? 'Putting it together' : turnOf(run, team[0], 'work') ? 'Improving the solution' : 'Writing the first version'
     : live?.failed[m] ? 'Not available' : turnOf(run, m, 'exchange') ? turnOf(run, m, 'exchange')!.content.ready ? 'Happy with the result' : 'Sent corrections' : turnOf(run, m, 'work') ? 'Done' : 'Waiting';
   const doing = !plan ? 'Choosing the right AIs' : solo ? `${nameOf(team[0])} is answering`
+    : live?.stage === 'check' ? 'A second AI is checking the result, and the numbers are calculated again'
     : live?.stage === 'verdict' ? 'The coordinator is finishing the answer' : live?.stage === 'exchange' ? 'The team is checking the result together' : live?.busy[0] ? `${nameOf(live.busy[0])} is ${work.length ? 'improving the shared solution' : 'writing the first version'}` : 'The team is working';
+  const sums = [...talk.flatMap((t) => t.content.sums ?? []), ...(v?.checked?.sums ?? [])], wrong = sums.filter((x) => !x.ok).length;
   const copy = () => navigator.clipboard.writeText(v!.final_answer).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800); });
   return (
     <article className="run">
@@ -55,7 +59,7 @@ function TeamView({ run, live, running, note, canContinue, onContinue }: Props) 
       {v && (
         <section className="verdict" id={`verdict-${run.id}`}>
           <Final text={v.final_answer} />
-          <footer><span>{v.single || work.length < 2 ? `Answered by ${nameOf(v.single ?? work[0]?.member ?? run.judge!)}` : `Made together by ${work.map((t) => nameOf(t.member)).join(', ').replace(/, ([^,]*)$/, ' and $1')}`}</span><button className="text" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button></footer>
+          <footer><span>{v.single || work.length < 2 ? `Answered by ${nameOf(v.single ?? work[0]?.member ?? run.judge!)}` : `Made together by ${work.map((t) => nameOf(t.member)).join(', ').replace(/, ([^,]*)$/, ' and $1')}`}{sums.length > 0 && `. ${sums.length} calculation${sums.length > 1 ? 's' : ''} done again${wrong ? `, ${wrong} sent back for correction` : ', all correct'}`}{v.checked && !v.checked.ok && !v.checked.fixed && '. The last check found points that are not corrected yet: see the teamwork'}</span><button className="text" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button></footer>
         </section>
       )}
       {note && <p className="note" role="status">{note}</p>}
@@ -76,10 +80,12 @@ function TeamView({ run, live, running, note, canContinue, onContinue }: Props) 
             <section key={t.member} className="share" style={hue(t.member)}>
               <p className="to"><Who m={t.member} /> {t.content.ready ? 'is happy with it' : 'asks for corrections'}</p>
               <Prose text={t.content.text || 'Nothing to add.'} />
+              <Sums sums={t.content.sums} />
             </section>
           ))}
           {v?.combined && <p className="why"><Who m={run.judge!} /> worked the last corrections into the final answer.</p>}
-          {v?.agreed && <p className="why">Everybody agreed on the last version, so it is the final answer.</p>}
+          {v?.checked && <section className="share" style={hue(v.checked.by)}><h3>The last check</h3><p className="to"><Who m={v.checked.by} /> {v.checked.ok ? 'found nothing to correct' : v.checked.fixed ? 'found problems, which were then corrected' : 'found problems that could not be corrected automatically'}</p>{v.checked.text && <Prose text={v.checked.text} />}<Sums sums={v.checked.sums} /></section>}
+          {v?.agreed && !v.checked?.fixed && <p className="why">Everybody agreed on the last version, so it is the final answer.</p>}
         </details>
       )}
     </article>
