@@ -174,7 +174,7 @@ function Council({ email }: { email: string }) {
             {!open && (
               <div className="empty">
                 <h2>Put a question to the council</h2>
-                <p>Each AI you seat answers alone, then they challenge one another and defend themselves. You get one decision that weighs all of it.</p>
+                <p>The AIs debate among themselves and you get one answer. You can open the debate whenever you want to see how they got there.</p>
               </div>
             )}
             {runs.map((r) => (
