@@ -128,8 +128,9 @@ export async function deleteFiles(conversation: string) {
 }
 export const fileName = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'council';
 
-/** Recognises a plain request for a picture or a video, in English or French. */
+/** Recognises a plain request for a picture, a video or a 3D part, in English or French. */
 export function meant(q: string): Kind {
   const m = q.trim().match(/^(?:please\s+|can you\s+|could you\s+|i want you to\s+|peux[- ]tu\s+)?(?:make|create|draw|generate|(?:give|show)(?:\s+me)?\s+an?|fais|fait|cr[ée]e[rz]?|g[ée]n[èe]re[rz]?|dessine)\b.{0,30}?\b(a?pics?|a?pictures?|images?|photos?|dessins?|videos?|vid[ée]os?|films?|clips?)\b(?!\s*(?:script|plan|idea|title|prompt|description|editor|format|size|titre|id[ée]e))/i);
+  if (!m && /^(?:please\s+)?(?:make|create|draw|design|model|generate|fais|cr[ée]e[rz]?|dessine)\b.{0,20}?\b(?:3d|cad|step file|solidworks)\b/i.test(q.trim())) return 'part';
   return !m ? 'answer' : /^(vid|film|clip)/i.test(m[1]) ? 'video' : 'image';
 }
